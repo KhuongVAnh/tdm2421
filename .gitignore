@@ -30,3 +30,5 @@ __pycache__/
 *:Zone.Identifier
 .DS_Store
 Thumbs.db
+
+mqtt_tracker/

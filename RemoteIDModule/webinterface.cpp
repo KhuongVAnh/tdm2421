@@ -11,6 +11,7 @@
 #include "check_firmware.h"
 #include "status.h"
 #if defined(BOARD_TDM2421)
+#include <esp_timer.h>
 #include "tdm2421_mqtt.h"
 #include "tdm2421_c2.h"
 #include "mavlink.h"
@@ -121,12 +122,16 @@ static String tdmDashboardHtml()
     tdm2421_mqtt.getConfig(cfg);
 
     String h;
-    h.reserve(26000);
+    h.reserve(28000);
     h += F("<!doctype html><html><head><meta charset='utf-8'>");
     h += F("<meta name='viewport' content='width=device-width,initial-scale=1'>");
     h += F("<title>TDM2421 Control</title><style>");
     h += F("body{font-family:Arial,sans-serif;margin:0;background:#f3f5f7;color:#18212b}"
-           ".top{background:#172b4d;color:white;padding:16px 20px}.top h1{margin:0;font-size:24px}"
+           ".top{background:#172b4d;color:white;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}.top h1{margin:0;font-size:24px}"
+           ".uptime-box{background:#0f1d36;border:1px solid #3b5998;border-radius:8px;padding:8px 14px;text-align:right;min-width:136px}"
+           ".uptime-lbl{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#93c5fd}"
+           ".uptime-val{font-family:monospace;font-size:22px;font-weight:bold;line-height:1.2;color:#ffffff}"
+           ".uptime-sub{font-size:11px;color:#cbd5e1;margin-top:2px}"
            ".wrap{max-width:980px;margin:auto;padding:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}"
            ".card{background:white;border-radius:10px;padding:16px;box-shadow:0 1px 5px #0002;margin-bottom:14px}"
            ".row{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #eee;padding:7px 0}.row:last-child{border:0}"
@@ -139,7 +144,15 @@ static String tdmDashboardHtml()
            ".note{font-size:13px;color:#59636e}.nav a{color:#dbeafe;margin-right:15px}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}"
            "@media(max-width:650px){.two{grid-template-columns:1fr}}"
            "</style></head><body>");
-    h += F("<div class='top'><h1>TDM2421 Local Dashboard</h1><div class='nav'><a href='/'>Status & Config</a><a href='/index.html'>ArduRemoteID Legacy</a><a href='/api/status'>JSON API</a></div></div>");
+    const uint64_t boot_sec = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    char init_uptime[24] {};
+    snprintf(init_uptime, sizeof(init_uptime), "%02llu:%02llu",
+             (unsigned long long)(boot_sec / 60ULL),
+             (unsigned long long)(boot_sec % 60ULL));
+    h += F("<div class='top'><div><h1>TDM2421 Local Dashboard</h1><div class='nav'><a href='/'>Status & Config</a><a href='/index.html'>ArduRemoteID Legacy</a><a href='/api/status'>JSON API</a></div></div>");
+    h += F("<div class='uptime-box'><div class='uptime-lbl'>Uptime (từ lúc boot)</div><div class='uptime-val' id='uptime_clk'>");
+    h += init_uptime;
+    h += F("</div><div class='uptime-sub'>phút : giây</div></div></div>");
     h += F("<div class='wrap'><div class='grid'>");
 
     h += F("<div class='card'><h3>Wi-Fi AP</h3>"
@@ -302,7 +315,9 @@ static String tdmDashboardHtml()
 
     h += F("<script>function yn(v){return v?'<span class=ok>YES</span>':'<span class=bad>NO</span>';}"
            "function set(id,v){document.getElementById(id).innerHTML=(v===undefined||v===null||v==='')?'-':v;}"
+           "function fmtUptime(ms){let s=Math.floor((ms||0)/1000);let m=Math.floor(s/60),r=s%60;return String(m).padStart(2,'0')+':'+String(r).padStart(2,'0');}"
            "async function poll(){try{let r=await fetch('/api/status',{cache:'no-store'});let j=await r.json();let t=j.tdm||{},q=j.rid||{},a=j.ap||{};"
+           "if(j.uptimeMs!==undefined){document.getElementById('uptime_clk').textContent=fmtUptime(j.uptimeMs);}"
            "set('ap_ssid',a.ssid);set('ap_ip',a.ip);set('ap_clients',a.clients);set('ap_channel',a.channel);"
            "set('sim',yn(t.simReady));set('lte_reg',yn(t.lteRegistered));set('pdp',yn(t.pdpActive));set('lte_ip',t.lteIp);set('rssi',t.rssiDbm? t.rssiDbm+' dBm':'-');set('gnss_engine',yn(t.gnssEngineRunning));set('gnss',yn(t.gnssValid));set('gnss_fix',t.gnssFixText);set('gnss_sat',t.gnssSatellites);set('gnss_used',t.gnssDopValid?t.gnssSatellitesUsed:'N/A');set('gnss_hdop',t.gnssHdop);set('gnss_vdop',t.gnssDopValid?t.gnssVdop:'N/A');set('gnss_pdop',t.gnssDopValid?t.gnssPdop:'N/A');set('gnss_utc',t.gnssUtc);set('gnss_date',t.gnssDate);set('gnss_age',t.gnssAgeMs+' ms');set('gnss_lat',t.gnssLat);set('gnss_lon',t.gnssLon);set('gnss_alt',t.gnssAlt+' m');set('gnss_speed',t.gnssSpeed+' m/s');set('gnss_course',t.gnssCourseValid?t.gnssCourse+' deg':'N/A');"
            "let rateTxt=t.publishIntervalMs?(Math.round(1000/t.publishIntervalMs)+' Hz ('+t.publishIntervalMs+' ms)'):'-';"
@@ -361,9 +376,15 @@ static void setupTDM2421Routes()
         server.send(200, "application/json", s);
     });
     server.on("/api/status", HTTP_GET, []() {
+        const uint64_t uptime_ms = (uint64_t)(esp_timer_get_time() / 1000ULL);
+        char up_buf[24] {};
+        snprintf(up_buf, sizeof(up_buf), "%llu", (unsigned long long)uptime_ms);
         String s;
         s.reserve(4096);
         s = "{";
+        s += "\"uptimeMs\":";
+        s += up_buf;
+        s += ",";
         s += "\"tdm\":" + tdm2421_mqtt.statusJson() + ",";
         s += "\"rid\":" + status_json() + ",";
         s += "\"fc\":" + mavlink_fc_status_json() + ",";
