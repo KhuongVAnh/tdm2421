@@ -188,12 +188,8 @@
 
 // Cấu hình chạy song song C2 + Remote ID trên TDM2421:
 //   - TDM2421_ENABLE_RID = 1: bật phát sóng Wi-Fi/BLE Remote ID và publish JSON Remote ID lên MQTT.
-//   - TDM2421_C2_MAX_HZ = 30: cố định chu kỳ gom gửi C2 ở mức 30 Hz (33 ms/lần, ghi đè NVS).
 #ifndef TDM2421_ENABLE_RID
 #define TDM2421_ENABLE_RID 1
-#endif
-#ifndef TDM2421_C2_MAX_HZ
-#define TDM2421_C2_MAX_HZ 30
 #endif
 
 #else

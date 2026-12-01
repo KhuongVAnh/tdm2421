@@ -6,6 +6,75 @@
 
 TDM2421C2Bridge tdm2421_c2;
 
+void TDM2421MavlinkFramer::reset()
+{
+    state_ = State::WAIT_STX;
+    is_v2_ = false;
+    pos_ = 0;
+    expected_len_ = 0;
+}
+
+bool TDM2421MavlinkFramer::feedByte(uint8_t b)
+{
+    switch (state_) {
+    case State::WAIT_STX:
+        if (b == 0xFD || b == 0xFE) {
+            is_v2_ = (b == 0xFD);
+            buf_[0] = b;
+            pos_ = 1;
+            expected_len_ = 0;
+            state_ = State::READ_LEN;
+        }
+        return false;
+
+    case State::READ_LEN:
+        buf_[pos_++] = b;
+        if (!is_v2_) {
+            // MAVLink v1: 6B header + payload_len + 2B CRC
+            expected_len_ = (uint16_t)(6U + (uint16_t)b + 2U);
+            state_ = State::READ_BODY;
+        } else {
+            state_ = State::READ_INCOMPAT;
+        }
+        return false;
+
+    case State::READ_INCOMPAT: {
+        // MAVLink v2 hiện chỉ định nghĩa bit 0x01 (IFLAG_SIGNED). Nếu thấy bit lạ,
+        // khả năng cao là byte 0xFD giả nằm giữa payload -> reset để tìm lại STX thật.
+        if ((b & ~0x01U) != 0U) {
+            reset();
+            return false;
+        }
+        buf_[pos_++] = b;
+        const uint16_t payload_len = buf_[1];
+        const uint16_t sig_len = (b & 0x01U) ? 13U : 0U;
+        // MAVLink v2: 10B header + payload_len + 2B CRC + optional 13B signature
+        expected_len_ = (uint16_t)(10U + payload_len + 2U + sig_len);
+        if (expected_len_ > TDM2421_C2_MAX_FRAME_LEN) {
+            reset();
+            return false;
+        }
+        state_ = State::READ_BODY;
+        return false;
+    }
+
+    case State::READ_BODY:
+        if (pos_ >= TDM2421_C2_MAX_FRAME_LEN) {
+            reset();
+            return false;
+        }
+        buf_[pos_++] = b;
+        if (pos_ >= expected_len_) {
+            state_ = State::WAIT_STX;
+            return true;
+        }
+        return false;
+    }
+
+    reset();
+    return false;
+}
+
 void TDM2421C2Bridge::begin()
 {
 #if defined(ARDUINO)
@@ -141,53 +210,56 @@ size_t TDM2421C2Bridge::downlinkBytes() const
     return fill_n + send_n;
 }
 
-size_t TDM2421C2Bridge::popSendBatch(uint8_t *out, size_t max_bytes, uint16_t *out_frames)
+uint16_t TDM2421C2Bridge::readSendFrameLenLocked(DownlinkBuffer &sb)
 {
-    if (out_frames != nullptr) {
-        *out_frames = 0;
-    }
-    if (out == nullptr || max_bytes == 0) {
+    if (sb.read_pos + 2U > sb.used) {
+        sb.read_pos = 0;
+        sb.used = 0;
         return 0;
     }
+    const uint16_t frame_len =
+        (uint16_t)sb.data[sb.read_pos] | ((uint16_t)sb.data[sb.read_pos + 1U] << 8);
+    if (frame_len == 0 || frame_len > TDM2421_C2_MAX_FRAME_LEN ||
+        sb.read_pos + 2U + frame_len > sb.used) {
+        // Dữ liệu mất đồng bộ; dọn sạch Send Buffer để khôi phục an toàn.
+        sb.read_pos = 0;
+        sb.used = 0;
+        return 0;
+    }
+    return frame_len;
+}
 
-    // Lấy chỉ số Send Buffer hiện tại; chỉ có task MQTT đọc Send Buffer và send_idx_
-    // chỉ đổi khi Send Buffer đã trống hoàn toàn nên không cần giữ mutex suốt lúc copy.
+uint16_t TDM2421C2Bridge::peekSendFrameLen()
+{
     if (!lock(10)) {
         return 0;
     }
-    DownlinkBuffer &sb = dl_bufs_[send_idx_];
+    const uint16_t frame_len = readSendFrameLenLocked(dl_bufs_[send_idx_]);
     unlock();
+    return frame_len;
+}
 
-    size_t total = 0;
-    uint16_t frames = 0;
-    while (sb.read_pos + 2U <= sb.used) {
-        const uint16_t frame_len =
-            (uint16_t)sb.data[sb.read_pos] | ((uint16_t)sb.data[sb.read_pos + 1U] << 8);
-        if (frame_len == 0 || frame_len > TDM2421_C2_MAX_FRAME_LEN ||
-            sb.read_pos + 2U + frame_len > sb.used) {
-            // Dữ liệu mất đồng bộ; dọn sạch Send Buffer để khôi phục an toàn.
-            sb.read_pos = 0;
-            sb.used = 0;
-            break;
-        }
-        if (total + frame_len > max_bytes) {
-            break;
-        }
-        memcpy(out + total, sb.data + sb.read_pos + 2U, frame_len);
-        sb.read_pos += (2U + frame_len);
-        total += frame_len;
-        frames++;
+bool TDM2421C2Bridge::popSendFrame(uint8_t *out, uint16_t &out_len)
+{
+    out_len = 0;
+    if (out == nullptr || !lock(10)) {
+        return false;
     }
-
+    DownlinkBuffer &sb = dl_bufs_[send_idx_];
+    const uint16_t frame_len = readSendFrameLenLocked(sb);
+    if (frame_len == 0) {
+        unlock();
+        return false;
+    }
+    memcpy(out, sb.data + sb.read_pos + 2U, frame_len);
+    sb.read_pos += (2U + frame_len);
     if (sb.read_pos >= sb.used) {
         sb.read_pos = 0;
         sb.used = 0;
     }
-
-    if (out_frames != nullptr) {
-        *out_frames = frames;
-    }
-    return total;
+    out_len = frame_len;
+    unlock();
+    return true;
 }
 
 void TDM2421C2Bridge::clearDownlinkBacklog()

@@ -196,8 +196,8 @@ void setup()
                   (unsigned)g.ua_type, (unsigned)g.id_type, g.uas_id);
 #endif
 
-    // Tăng RX ring buffer phần cứng UART để tránh tràn FIFO ở baudrate cao (đặc biệt EG800K @ 460800 bps).
-    Serial1.setRxBufferSize(1024);
+    // Tăng RX ring buffer phần cứng UART để tránh tràn FIFO khi WiFi/BLE init hoặc baudrate cao.
+    Serial1.setRxBufferSize(4096);
     // Serial1 for Flight Controller MAVLink (TDM2421: GPIO 6 RX / GPIO 7 TX)
     Serial1.begin(g.baudrate, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
 

@@ -244,8 +244,7 @@ static String tdmDashboardHtml()
            "</div><div>"
            "<div class='row'><span>Downlink (FC -> MQTT)</span><span class='v' id='c2_tx_stat'></span></div>"
            "<div class='row'><span>Uplink (MQTT -> FC)</span><span class='v' id='c2_rx_stat'></span></div>"
-           "<div class='row'><span>Drop / Lỗi CRC</span><span class='v' id='c2_err_stat'></span></div>"
-           "<div class='row'><span>Chu kỳ gom gói</span><span class='v' id='c2_bms'></span></div>"
+           "<div class='row'><span>Drop / Lỗi khung</span><span class='v' id='c2_err_stat'></span></div>"
            "</div></div></div>");
 
     // Thẻ chỉnh nhanh tạm thời trên RAM: không lưu NVS, không cần reboot, tắt bật lại sẽ về mặc định.
@@ -299,12 +298,10 @@ static String tdmDashboardHtml()
     h += htmlEscape(cfg.version);
     h += F("'></div><div><label>Bandwidth text</label><input name='bandwidth' maxlength='16' value='");
     h += htmlEscape(cfg.bandwidth);
-    h += F("'></div></div><h3>C2 Link (MAVLink-over-MQTT)</h3><div class='two'><div><label>C2 Bridge</label><select name='c2_enable'>");
+    h += F("'></div></div><h3>C2 Link (MAVLink-over-MQTT)</h3><div><label>C2 Bridge</label><select name='c2_enable'>");
     h += String("<option value='1'") + (cfg.c2_enable ? " selected" : "") + ">Bật (Enabled)</option>";
     h += String("<option value='0'") + (!cfg.c2_enable ? " selected" : "") + ">Tắt (Disabled)</option>";
-    h += F("</select></div><div><label>C2 Batch interval (ms, 20-500)</label><input name='c2_batch_ms' type='number' min='20' max='500' value='");
-    h += String(cfg.c2_batch_ms);
-    h += F("'></div></div><div class='two'><div><label>C2 TX Topic (FC -> GCS)</label><input name='c2_tx_topic' maxlength='96' value='");
+    h += F("</select></div><div class='two'><div><label>C2 TX Topic (FC -> GCS)</label><input name='c2_tx_topic' maxlength='96' value='");
     h += htmlEscape(cfg.c2_tx_topic);
     h += F("'></div><div><label>C2 RX Topic (GCS -> FC)</label><input name='c2_rx_topic' maxlength='96' value='");
     h += htmlEscape(cfg.c2_rx_topic);
@@ -339,8 +336,7 @@ static String tdmDashboardHtml()
            "set('c2_tx_t',t.c2TxTopic);set('c2_rx_t',t.c2RxTopic);"
            "set('c2_tx_stat',c2.txFrames!==undefined?(c2.txFrames+' f / '+c2.txBytes+' B'):'-');"
            "set('c2_rx_stat',c2.rxFrames!==undefined?(c2.rxFrames+' f / '+c2.rxBytes+' B'):'-');"
-           "set('c2_err_stat',c2.txDropped!==undefined?('TXdrop='+c2.txDropped+' RXdrop='+c2.rxDropped+' CRC='+c2.rxInvalid):'-');"
-           "set('c2_bms',t.c2BatchMs?(t.c2BatchMs+' ms'):'-');"
+           "set('c2_err_stat',c2.txDropped!==undefined?('TXdrop='+c2.txDropped+' RXdrop='+c2.rxDropped+' Invalid='+c2.rxInvalid):'-');"
            "}catch(e){set('err','dashboard poll failed');}}"
            "async function applyFcBaudrate(){let baud=document.getElementById('fc_baud_sel').value;set('fc_msg','Đang đổi baudrate UART1 sang '+baud+' bps...');"
            "try{let r=await fetch('/api/fc/baudrate?baud='+encodeURIComponent(baud),{method:'POST'});let j=await r.json();"
@@ -497,7 +493,6 @@ static void setupTDM2421Routes()
         argToBuf("c2_rx_topic", cfg.c2_rx_topic, sizeof(cfg.c2_rx_topic), false);
 
         if (server.hasArg("c2_enable")) cfg.c2_enable = (server.arg("c2_enable").toInt() != 0);
-        if (server.hasArg("c2_batch_ms")) cfg.c2_batch_ms = (uint16_t)server.arg("c2_batch_ms").toInt();
         if (server.hasArg("port")) cfg.mqtt_port = (uint16_t)server.arg("port").toInt();
         if (server.hasArg("pub_ms")) cfg.publish_interval_ms = (uint32_t)server.arg("pub_ms").toInt();
         if (server.hasArg("recon_ms")) cfg.reconnect_interval_ms = (uint32_t)server.arg("recon_ms").toInt();

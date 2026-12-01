@@ -147,11 +147,19 @@ mavlink_system_t mavlink_system = {0, MAV_COMP_ID_ODID_TXRX_1};
  */
 void comm_send_buffer(mavlink_channel_t chan, const uint8_t *buf, uint8_t len)
 {
+#if defined(BOARD_TDM2421)
+    // Giữ đường truyền UART1 TX xuống FC hoàn toàn sạch cho các frame C2 từ MQTT.
+    (void)chan;
+    (void)buf;
+    (void)len;
+    return;
+#else
     if (chan >= MAVLINK_COMM_NUM_BUFFERS || serial_ports[uint8_t(chan)] == nullptr) {
         return;
     }
     auto &serial = *serial_ports[uint8_t(chan)];
     serial.write(buf, len);
+#endif
 }
 
 /*
@@ -166,19 +174,19 @@ MAVLinkSerial::MAVLinkSerial(HardwareSerial &_serial, mavlink_channel_t _chan) :
 
 void MAVLinkSerial::init(void)
 {
+#if !defined(BOARD_TDM2421)
     // print banner at startup
     serial.printf("ArduRemoteID version %u.%u %08x\n",
                   FW_VERSION_MAJOR, FW_VERSION_MINOR, GIT_VERSION);
+#endif
     mavlink_system.sysid = g.mavlink_sysid;
 }
 
 void MAVLinkSerial::update(void)
 {
-    const uint32_t now_ms = millis();
-
 #if defined(BOARD_TDM2421)
     // Đảm bảo chỉ duy nhất loop() (thông qua mavlink1 trên MAVLINK_COMM_0) ghi ra Serial1.
-    // Xả tối đa 4 frame lệnh C2 từ MQTT xuống FC mỗi vòng lặp để tránh đan xen byte với HEARTBEAT/ARM_STATUS.
+    // Xả tối đa 4 frame lệnh C2 từ MQTT xuống FC mỗi vòng lặp; tuyệt đối không tự phát gói/banner lên Serial1.
     if (chan == MAVLINK_COMM_0 && tdm2421_c2.isEnabled()) {
         uint8_t c2_frame[TDM2421_C2_MAX_FRAME_LEN] {};
         uint16_t c2_len = 0;
@@ -189,7 +197,12 @@ void MAVLinkSerial::update(void)
             serial.write(c2_frame, c2_len);
         }
     }
-#endif
+    if (mavlink_system.sysid == 0 && g.mavlink_sysid != 0) {
+        mavlink_system.sysid = g.mavlink_sysid;
+    }
+    update_receive();
+#else
+    const uint32_t now_ms = millis();
 
     if (mavlink_system.sysid != 0) {
         update_send();
@@ -217,6 +230,7 @@ void MAVLinkSerial::update(void)
             param_request_last_ms = 0;
         }
     }
+#endif
 }
 
 void MAVLinkSerial::update_send(void)
@@ -244,25 +258,37 @@ void MAVLinkSerial::update_receive(void)
     mavlink_status_t status;
     status.packet_rx_drop_count = 0;
 
+#if defined(BOARD_TDM2421)
+    static TDM2421MavlinkFramer c2_dl_framer;
+    const bool c2_forward = (chan == MAVLINK_COMM_0 &&
+                             tdm2421_c2.isEnabled() &&
+                             tdm2421_mqtt.isMqttConnected());
+#endif
+
     const uint16_t nbytes = serial.available();
     mav_rx_bytes += nbytes;
     fc_rx_bytes_total += nbytes;
     for (uint16_t i=0; i<nbytes; i++) {
         const uint8_t c = (uint8_t)serial.read();
-        // Try to get a new message
-        if (mavlink_parse_char(chan, c, &msg, &status)) {
-            mav_rx_frames++;
-            process_packet(status, msg);
 #if defined(BOARD_TDM2421)
-            // Chỉ đẩy vào C2 downlink khi đã nối xong MQTT để tránh đếm TXdrop giả lúc khởi động 4G.
-            if (chan == MAVLINK_COMM_0 && tdm2421_c2.isEnabled() &&
-                tdm2421_mqtt.isMqttConnected() &&
-                !(msg.sysid == mavlink_system.sysid && msg.compid == MAV_COMP_ID_ODID_TXRX_1)) {
-                uint8_t raw[MAVLINK_MAX_PACKET_LEN] {};
-                const uint16_t raw_len = mavlink_msg_to_send_buffer(raw, &msg);
-                tdm2421_c2.pushDownlinkFrame(raw, raw_len, millis());
+        // Luôn tách khung liên tục để giữ đồng bộ biên frame; chỉ đẩy vào buffer C2 khi MQTT sẵn sàng.
+        if (chan == MAVLINK_COMM_0 && c2_dl_framer.feedByte(c) && c2_forward) {
+            tdm2421_c2.pushDownlinkFrame(c2_dl_framer.frameData(),
+                                         c2_dl_framer.frameLen(),
+                                         millis());
+        }
+#endif
+        // Parse song song nội bộ (chỉ đọc) để lấy dữ liệu Remote ID & trạng thái FC.
+        if (mavlink_parse_char(chan, c, &msg, &status)) {
+#if defined(BOARD_TDM2421)
+            // Nếu bộ parse chuẩn vừa hoàn tất 1 gói hợp lệ nhưng c2_dl_framer vẫn đang dở frame
+            // (do lệch pha khi mới khởi động hoặc rớt byte UART), reset ngay để căn lại biên frame.
+            if (chan == MAVLINK_COMM_0 && !c2_dl_framer.isIdle()) {
+                c2_dl_framer.reset();
             }
 #endif
+            mav_rx_frames++;
+            process_packet(status, msg);
         }
     }
 
@@ -644,6 +670,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         last_operator_id_ms = now_ms;
         break;
     }
+#if !defined(BOARD_TDM2421)
     case MAVLINK_MSG_ID_PARAM_REQUEST_LIST: {
         param_next = g.find_by_index_float(0);
         param_request_last_ms = millis();
@@ -705,6 +732,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         handle_secure_command(pkt);
         break;
     }
+#endif
     default:
         // we don't care about other packets
         break;
@@ -731,30 +759,23 @@ void MAVLinkSerial::arm_status_send(void)
 }
 
 #if defined(BOARD_TDM2421)
-bool mavlink_parse_c2_uplink_byte(uint8_t c, uint8_t *out_frame, uint16_t &out_len, bool &bad_crc)
+bool mavlink_parse_c2_uplink_byte(uint8_t c, uint8_t *out_frame, uint16_t &out_len)
 {
     out_len = 0;
-    bad_crc = false;
     if (out_frame == nullptr) {
         return false;
     }
-    // Dùng bộ đệm & trạng thái tĩnh riêng biệt với MAVLINK_COMM_0 của Serial1
-    // để parse luồng byte từ MQTT C2 RX mà không xung đột với bộ thu FC.
-    static mavlink_message_t c2_rx_msg {};
-    static mavlink_status_t c2_rx_status {};
-    mavlink_message_t ready_msg {};
-    mavlink_status_t ready_status {};
-
-    const uint8_t res = mavlink_frame_char_buffer(
-        &c2_rx_msg, &c2_rx_status, c, &ready_msg, &ready_status);
-    if (res == MAVLINK_FRAMING_BAD_CRC) {
-        bad_crc = true;
+    // Dùng bộ tách khung thuần riêng biệt với Serial1 để giữ nguyên mọi frame MAVLink
+    // từ MQTT (không loại bỏ các bản tin mới hoặc gói không có trong bảng all.h).
+    static TDM2421MavlinkFramer c2_ul_framer;
+    if (!c2_ul_framer.feedByte(c)) {
         return false;
     }
-    if (res != MAVLINK_FRAMING_OK) {
+    out_len = c2_ul_framer.frameLen();
+    if (out_len == 0 || out_len > TDM2421_C2_MAX_FRAME_LEN) {
         return false;
     }
-    out_len = mavlink_msg_to_send_buffer(out_frame, &ready_msg);
-    return out_len > 0 && out_len <= TDM2421_C2_MAX_FRAME_LEN;
+    memcpy(out_frame, c2_ul_framer.frameData(), out_len);
+    return true;
 }
 #endif

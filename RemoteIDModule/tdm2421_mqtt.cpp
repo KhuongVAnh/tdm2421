@@ -28,17 +28,6 @@ static const char *DEFAULT_BANDWIDTH    = "20MHz";
 static const bool DEFAULT_C2_ENABLE     = true;
 static const char *DEFAULT_C2_TX_TOPIC  = "p3000m/c2/1866ASDD0000VT5/tx";
 static const char *DEFAULT_C2_RX_TOPIC  = "p3000m/c2/1866ASDD0000VT5/rx";
-#if defined(TDM2421_C2_MAX_HZ) && TDM2421_C2_MAX_HZ > 0
-static const uint16_t BUILD_C2_BATCH_MS =
-    (uint16_t)((1000U + (TDM2421_C2_MAX_HZ / 2U)) / TDM2421_C2_MAX_HZ);
-static const uint16_t DEFAULT_C2_BATCH_MS = BUILD_C2_BATCH_MS;
-#else
-static const uint16_t DEFAULT_C2_BATCH_MS = 33;
-#endif
-static const uint16_t MIN_C2_BATCH_MS     = 20;
-static const uint16_t MAX_C2_BATCH_MS     = 500;
-// Giới hạn payload mỗi gói PUBLISH C2 tối đa 1300 B để cộng header + topic vẫn <= 1460 B (giới hạn AT+QISEND=0).
-static const size_t C2_BATCH_MAX_BYTES    = 1300;
 
 // Build-time MQTT publish-rate override.
 //   TDM2421_MQTT_HZ = 1..30 : force that rate, overriding NVS/Web setting.
@@ -113,7 +102,6 @@ void TDM2421MQTT::loadConfig()
     const char *init_rid = (g.uas_id[0] != '\0') ? g.uas_id : DEFAULT_DEVICE_ID;
     snprintf(cfg.c2_tx_topic, sizeof(cfg.c2_tx_topic), "p3000m/c2/%s/tx", init_rid);
     snprintf(cfg.c2_rx_topic, sizeof(cfg.c2_rx_topic), "p3000m/c2/%s/rx", init_rid);
-    cfg.c2_batch_ms = DEFAULT_C2_BATCH_MS;
 
     Preferences prefs;
     if (prefs.begin("tdmnet", false)) {
@@ -133,7 +121,6 @@ void TDM2421MQTT::loadConfig()
         cfg.c2_enable = prefs.getBool("c2_en", cfg.c2_enable);
         copyString(cfg.c2_tx_topic, prefs.getString("c2_tx", cfg.c2_tx_topic));
         copyString(cfg.c2_rx_topic, prefs.getString("c2_rx", cfg.c2_rx_topic));
-        cfg.c2_batch_ms = prefs.getUShort("c2_bms", cfg.c2_batch_ms);
 
         // Chuyển đổi topic C2 cũ ("p3000m/c2/tx", "p3000m/c2/rx") sang định dạng phân biệt theo Remote ID.
         const char *rid = (g.uas_id[0] != '\0') ? g.uas_id :
@@ -162,7 +149,6 @@ void TDM2421MQTT::loadConfig()
         prefs.putBool("c2_en", cfg.c2_enable);
         prefs.putString("c2_tx", cfg.c2_tx_topic);
         prefs.putString("c2_rx", cfg.c2_rx_topic);
-        prefs.putUShort("c2_bms", cfg.c2_batch_ms);
 
         prefs.end();
     }
@@ -178,14 +164,6 @@ void TDM2421MQTT::loadConfig()
     if (cfg.reconnect_interval_ms < 1000) cfg.reconnect_interval_ms = DEFAULT_RECONNECT_INTERVAL_MS;
     if (cfg.c2_tx_topic[0] == '\0') copyCString(cfg.c2_tx_topic, DEFAULT_C2_TX_TOPIC);
     if (cfg.c2_rx_topic[0] == '\0') copyCString(cfg.c2_rx_topic, DEFAULT_C2_RX_TOPIC);
-#if defined(TDM2421_C2_MAX_HZ) && TDM2421_C2_MAX_HZ > 0
-    // Tần số C2 cấu hình tại build-time ghi đè giá trị c2_bms cũ trong NVS.
-    cfg.c2_batch_ms = BUILD_C2_BATCH_MS;
-#else
-    if (cfg.c2_batch_ms < MIN_C2_BATCH_MS || cfg.c2_batch_ms > MAX_C2_BATCH_MS) {
-        cfg.c2_batch_ms = DEFAULT_C2_BATCH_MS;
-    }
-#endif
     tdm2421_c2.setEnabled(cfg.c2_enable);
 
 #if TDM2421_MQTT_HZ > 0
@@ -196,12 +174,8 @@ void TDM2421MQTT::loadConfig()
     tdmDebugPrintf(1, "[MQTT CONFIG] NVS/Web rate control interval=%lu ms\r\n",
                   (unsigned long)cfg.publish_interval_ms);
 #endif
-#if defined(TDM2421_C2_MAX_HZ) && TDM2421_C2_MAX_HZ > 0
-    tdmDebugPrintf(1, "[C2 CONFIG] RID=%s C2_MAX_HZ=%u batch=%u ms (overrides NVS/Web)\r\n",
-                  TDM2421_ENABLE_RID ? "ON" : "OFF",
-                  (unsigned)TDM2421_C2_MAX_HZ,
-                  (unsigned)cfg.c2_batch_ms);
-#endif
+    tdmDebugPrintf(1, "[C2 CONFIG] RID=%s mode=immediate per-frame MQTT publish\r\n",
+                  TDM2421_ENABLE_RID ? "ON" : "OFF");
 
     if (config_mutex && xSemaphoreTake(config_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
         memcpy(&config, &cfg, sizeof(config));
@@ -229,9 +203,6 @@ bool TDM2421MQTT::saveConfig(const TDM2421Config &cfg)
     // Keep the make-time publish rate authoritative even if the Web form posts pub_ms.
     effective.publish_interval_ms = BUILD_PUBLISH_INTERVAL_MS;
 #endif
-#if defined(TDM2421_C2_MAX_HZ) && TDM2421_C2_MAX_HZ > 0
-    effective.c2_batch_ms = BUILD_C2_BATCH_MS;
-#endif
 
     if (effective.apn[0] == '\0' || effective.mqtt_host[0] == '\0' || effective.mqtt_port == 0 ||
         effective.mqtt_client[0] == '\0' || effective.mqtt_topic[0] == '\0' ||
@@ -242,8 +213,7 @@ bool TDM2421MQTT::saveConfig(const TDM2421Config &cfg)
     }
     if (effective.c2_enable) {
         if (effective.c2_tx_topic[0] == '\0' || effective.c2_rx_topic[0] == '\0' ||
-            strcmp(effective.c2_tx_topic, effective.c2_rx_topic) == 0 ||
-            effective.c2_batch_ms < MIN_C2_BATCH_MS || effective.c2_batch_ms > MAX_C2_BATCH_MS) {
+            strcmp(effective.c2_tx_topic, effective.c2_rx_topic) == 0) {
             return false;
         }
     }
@@ -268,7 +238,6 @@ bool TDM2421MQTT::saveConfig(const TDM2421Config &cfg)
     prefs.putBool("c2_en", effective.c2_enable);
     prefs.putString("c2_tx", effective.c2_tx_topic);
     prefs.putString("c2_rx", effective.c2_rx_topic);
-    prefs.putUShort("c2_bms", effective.c2_batch_ms);
     prefs.end();
 
     if (config_mutex && xSemaphoreTake(config_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -339,19 +308,16 @@ void TDM2421MQTT::handleMqttPublish(const char *topic, size_t topic_len,
         return;
     }
 
-    // Giải mã từng byte payload nhị phân qua parser MAVLink độc lập và kiểm tra CRC X.25.
-    // Chỉ frame hợp lệ mới được đưa vào hàng đợi uplink để loop() ghi xuống FC (Serial1).
+    // Tách từng frame MAVLink v1/v2 theo header (không lọc theo bảng CRC_EXTRA)
+    // và đưa vào hàng đợi uplink để loop() ghi sạch ra Serial1 xuống FC.
     uint8_t frame_buf[TDM2421_C2_MAX_FRAME_LEN] {};
     uint16_t frame_len = 0;
     uint16_t accepted = 0;
     for (size_t i = 0; i < payload_len; i++) {
-        bool bad_crc = false;
-        if (mavlink_parse_c2_uplink_byte(payload[i], frame_buf, frame_len, bad_crc)) {
+        if (mavlink_parse_c2_uplink_byte(payload[i], frame_buf, frame_len)) {
             if (tdm2421_c2.pushUplinkFrame(frame_buf, frame_len, millis())) {
                 accepted++;
             }
-        } else if (bad_crc) {
-            tdm2421_c2.recordRxInvalid();
         }
     }
     if (accepted > 0) {
@@ -990,38 +956,116 @@ bool TDM2421MQTT::rawMqttSubscribe(const char *topic, uint16_t packet_id)
     return false;
 }
 
-bool TDM2421MQTT::rawMqttPublish(const char *topic, const uint8_t *payload, size_t payload_len)
+size_t TDM2421MQTT::mqttPublishPacketSize(size_t topic_len, size_t payload_len)
 {
-    if (!topic || !payload) return false;
+    const uint32_t remaining = (uint32_t)(2U + topic_len + payload_len);
+    uint8_t rl[4];
+    const size_t rl_len = mqttEncodeRemainingLength(remaining, rl, sizeof(rl));
+    if (rl_len == 0) {
+        return 0;
+    }
+    return 1U + rl_len + (size_t)remaining;
+}
+
+size_t TDM2421MQTT::encodeMqttPublish(const char *topic, const uint8_t *payload, size_t payload_len,
+                                      uint8_t *out, size_t out_cap)
+{
+    if (!topic || !payload || !out) return 0;
     const size_t topic_len = strlen(topic);
     const uint32_t remaining = (uint32_t)(2U + topic_len + payload_len);
 
-    uint8_t packet[1460];
     size_t pos = 0;
-    packet[pos++] = 0x30; // PUBLISH, QoS0, retain=0
     uint8_t rl[4];
     const size_t rl_len = mqttEncodeRemainingLength(remaining, rl, sizeof(rl));
-    if (!rl_len || pos + rl_len + remaining > sizeof(packet)) return false;
-    memcpy(packet + pos, rl, rl_len);
-    pos += rl_len;
-    packet[pos++] = (uint8_t)((topic_len >> 8) & 0xFFU);
-    packet[pos++] = (uint8_t)(topic_len & 0xFFU);
-    memcpy(packet + pos, topic, topic_len);
-    pos += topic_len;
-    memcpy(packet + pos, payload, payload_len);
-    pos += payload_len;
+    if (!rl_len || 1U + rl_len + remaining > out_cap) return 0;
 
+    out[pos++] = 0x30; // PUBLISH, QoS0, retain=0
+    memcpy(out + pos, rl, rl_len);
+    pos += rl_len;
+    out[pos++] = (uint8_t)((topic_len >> 8) & 0xFFU);
+    out[pos++] = (uint8_t)(topic_len & 0xFFU);
+    memcpy(out + pos, topic, topic_len);
+    pos += topic_len;
+    memcpy(out + pos, payload, payload_len);
+    pos += payload_len;
+    return pos;
+}
+
+bool TDM2421MQTT::rawMqttPublish(const char *topic, const uint8_t *payload, size_t payload_len)
+{
+    uint8_t packet[1460];
+    const size_t pos = encodeMqttPublish(topic, payload, payload_len, packet, sizeof(packet));
+    if (pos == 0) return false;
     if (!rawTcpSend(packet, pos, 500)) return false;
     mqtt_last_ping_ms = millis();
     return true;
 }
 
-bool TDM2421MQTT::publishC2Downlink(const char *topic, const uint8_t *data, size_t len)
+bool TDM2421MQTT::flushC2Downlink(const char *topic, uint32_t &pubs, uint32_t &frames, uint32_t &bytes)
 {
-    if (!rawMqttPublish(topic, data, len)) {
-        setMQTTState(false);
-        setError("C2 MQTT publish failed");
-        return false;
+    if (topic == nullptr || topic[0] == '\0') {
+        return true;
+    }
+    if (tdm2421_c2.swapDownlinkForSend() == 0U) {
+        return true;
+    }
+
+    const size_t topic_len = strlen(topic);
+    uint8_t tcp_buf[1460];
+
+    while (tdm2421_c2.peekSendFrameLen() > 0U) {
+        size_t tcp_len = 0;
+        uint32_t chunk_pubs = 0;
+        uint32_t chunk_frames = 0;
+        uint32_t chunk_bytes = 0;
+
+        // Mỗi frame MAVLink được đóng gói thành 1 gói MQTT PUBLISH riêng biệt;
+        // nếu có nhiều frame đang chờ sẵn thì gộp nhiều gói PUBLISH vào 1 lần AT+QISEND (<= 1460 B).
+        while (true) {
+            const uint16_t next_len = tdm2421_c2.peekSendFrameLen();
+            if (next_len == 0U) {
+                break;
+            }
+            const size_t pkt_size = mqttPublishPacketSize(topic_len, next_len);
+            if (pkt_size == 0U || pkt_size > sizeof(tcp_buf)) {
+                uint8_t discard[TDM2421_C2_MAX_FRAME_LEN];
+                uint16_t discard_len = 0;
+                (void)tdm2421_c2.popSendFrame(discard, discard_len);
+                continue;
+            }
+            if (tcp_len + pkt_size > sizeof(tcp_buf)) {
+                break;
+            }
+
+            uint8_t frame_buf[TDM2421_C2_MAX_FRAME_LEN];
+            uint16_t frame_len = 0;
+            if (!tdm2421_c2.popSendFrame(frame_buf, frame_len)) {
+                break;
+            }
+            const size_t written = encodeMqttPublish(
+                topic, frame_buf, frame_len, tcp_buf + tcp_len, sizeof(tcp_buf) - tcp_len);
+            if (written == 0U) {
+                break;
+            }
+            tcp_len += written;
+            chunk_pubs++;
+            chunk_frames++;
+            chunk_bytes += frame_len;
+        }
+
+        if (tcp_len == 0U) {
+            break;
+        }
+        if (!rawTcpSend(tcp_buf, tcp_len, 500)) {
+            setMQTTState(false);
+            setError("C2 MQTT publish failed");
+            return false;
+        }
+        mqtt_last_ping_ms = millis();
+        pubs += chunk_pubs;
+        frames += chunk_frames;
+        bytes += chunk_bytes;
+        pumpModemRX();
     }
     return true;
 }
@@ -1064,7 +1108,6 @@ bool TDM2421MQTT::ensureMQTT()
 
     setMQTTState(true);
     mqtt_last_ping_ms = millis();
-    c2_last_batch_ms = millis();
     setError("");
     tdmDebugPrintln(1, "[RAW MQTT] connected");
     return true;
@@ -1382,7 +1425,6 @@ String TDM2421MQTT::configJson()
     s += "\"c2Enable\":" + String(cfg.c2_enable ? "true" : "false") + ",";
     s += "\"c2TxTopic\":\"" + jsonEscape(cfg.c2_tx_topic) + "\",";
     s += "\"c2RxTopic\":\"" + jsonEscape(cfg.c2_rx_topic) + "\",";
-    s += "\"c2BatchMs\":" + String(cfg.c2_batch_ms) + ",";
     s += "\"passwordStored\":" + String(strlen(cfg.mqtt_pass) > 0 ? "true" : "false");
     s += "}";
     return s;
@@ -1436,7 +1478,6 @@ String TDM2421MQTT::statusJson()
     s += "\"topic\":\"" + jsonEscape(cfg.mqtt_topic) + "\",";
     s += "\"c2TxTopic\":\"" + jsonEscape(cfg.c2_tx_topic) + "\",";
     s += "\"c2RxTopic\":\"" + jsonEscape(cfg.c2_rx_topic) + "\",";
-    s += "\"c2BatchMs\":" + String(cfg.c2_batch_ms) + ",";
     s += "\"deviceId\":\"" + jsonEscape(cfg.device_id) + "\",";
     s += "\"uavSerial\":\"" + jsonEscape(cfg.uav_serial) + "\",";
     TDM2421GNSSFix gf {};
@@ -1534,40 +1575,14 @@ void TDM2421MQTT::task()
             continue;
         }
 
-        // Ưu tiên 1 (trên đường 4G): chạy cố định theo chu kỳ tick c2_batch_ms (mặc định 33 ms ~ 30 Hz).
-        // Đến hạn tick, hoán đổi cặp Ping-Pong Double Buffer trong vài microsecond rồi gửi toàn bộ
-        // Send Buffer lên MQTT; trong lúc gửi, loop() vẫn ghi frame mới từ FC vào Fill Buffer còn lại.
+        // Ưu tiên 1 (trên đường 4G): xả ngay lập tức khi có frame MAVLink trong Ping-Pong buffer
+        // mà không chờ timer batch; mỗi frame được đóng gói thành 1 gói MQTT PUBLISH riêng.
         static uint32_t c2_stat_last_ms = 0;
         static uint32_t c2_stat_pubs = 0;
         static uint32_t c2_stat_frames = 0;
         static uint32_t c2_stat_bytes = 0;
-        if (cfg.c2_enable && cfg.c2_tx_topic[0] != '\0' &&
-            (uint32_t)(now - c2_last_batch_ms) >= cfg.c2_batch_ms) {
-            if (c2_last_batch_ms == 0 ||
-                (uint32_t)(now - c2_last_batch_ms) >= 2U * cfg.c2_batch_ms) {
-                c2_last_batch_ms = now;
-            } else {
-                c2_last_batch_ms += cfg.c2_batch_ms;
-            }
-
-            if (tdm2421_c2.swapDownlinkForSend() > 0U) {
-                uint8_t c2_batch[C2_BATCH_MAX_BYTES];
-                for (;;) {
-                    uint16_t c2_frames = 0;
-                    const size_t batch_len = tdm2421_c2.popSendBatch(
-                        c2_batch, sizeof(c2_batch), &c2_frames);
-                    if (batch_len == 0) {
-                        break;
-                    }
-                    if (!publishC2Downlink(cfg.c2_tx_topic, c2_batch, batch_len)) {
-                        break;
-                    }
-                    c2_stat_pubs++;
-                    c2_stat_frames += c2_frames;
-                    c2_stat_bytes += (uint32_t)batch_len;
-                    pumpModemRX();
-                }
-            }
+        if (cfg.c2_enable && cfg.c2_tx_topic[0] != '\0') {
+            flushC2Downlink(cfg.c2_tx_topic, c2_stat_pubs, c2_stat_frames, c2_stat_bytes);
         }
 
 #if TDM2421_DEBUG_LEVEL > 0 && !TDM2421_ENABLE_RID
@@ -1604,11 +1619,9 @@ void TDM2421MQTT::task()
             }
             publishSnapshot();
             pumpModemRX();
-            delay(1);
-            continue;
         }
 #else
-        (void)last_publish; // Tạm tắt publish JSON Remote ID để tối ưu băng thông cho C2 30 Hz.
+        (void)last_publish; // Tạm tắt publish JSON Remote ID để tối ưu băng thông cho C2.
 #endif
 
         // Keepalive MQTT khi hoàn toàn không có gói RID hay C2 nào đi qua trong 30 giây.
@@ -1620,7 +1633,7 @@ void TDM2421MQTT::task()
         }
 
         // Warm-lock thông minh cho EG800K GNSS:
-        //   - Khi FC đang có GPS tươi: poll thưa mỗi 10s (bỏ GSA) để giữ warm-lock mà không làm khựng C2 30 Hz.
+        //   - Khi FC đang có GPS tươi: poll thưa mỗi 10s (bỏ GSA) để giữ warm-lock mà không làm khựng C2.
         //   - Khi FC mất GPS: chuyển sang poll 1.5s/lần để chuyển dự phòng tức thì cho Remote ID.
         const uint32_t gnss_period_ms = mav_location_fresh_flag ? 10000UL : 1500UL;
         if (modem_seen && (uint32_t)(now - last_gnss) >= gnss_period_ms) {
@@ -1633,7 +1646,11 @@ void TDM2421MQTT::task()
             refreshSignal();
         }
 
-        delay(1);
+        if (cfg.c2_enable && tdm2421_c2.downlinkBytes() > 0U) {
+            taskYIELD();
+        } else {
+            delay(1);
+        }
     }
 }
 

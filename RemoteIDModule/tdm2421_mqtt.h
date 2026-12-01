@@ -46,7 +46,6 @@ struct TDM2421Config {
     bool c2_enable;
     char c2_tx_topic[97];
     char c2_rx_topic[97];
-    uint16_t c2_batch_ms;
 };
 
 class TDM2421MQTT {
@@ -82,6 +81,9 @@ private:
     bool rawMqttConnect();
     bool rawMqttSubscribe(const char *topic, uint16_t packet_id);
     bool rawMqttPublish(const char *topic, const uint8_t *payload, size_t payload_len);
+    static size_t mqttPublishPacketSize(size_t topic_len, size_t payload_len);
+    static size_t encodeMqttPublish(const char *topic, const uint8_t *payload, size_t payload_len,
+                                    uint8_t *out, size_t out_cap);
     void pumpModemRX();
     static void onMqttPublishEntry(const char *topic, size_t topic_len,
                                    const uint8_t *payload, size_t payload_len, void *ctx);
@@ -91,7 +93,7 @@ private:
     static size_t mqttWriteUtf8(uint8_t *out, size_t out_len, const char *s);
     bool syncTime();
     bool publishSnapshot();
-    bool publishC2Downlink(const char *topic, const uint8_t *data, size_t len);
+    bool flushC2Downlink(const char *topic, uint32_t &pubs, uint32_t &frames, uint32_t &bytes);
     void refreshSignal();
     void handleReconfigure();
     bool ensureGNSS();
@@ -125,7 +127,6 @@ private:
     volatile bool reconfigure_requested = false;
     volatile bool mav_location_fresh_flag = false;
     volatile bool c2_subscribed = false;
-    uint32_t c2_last_batch_ms = 0;
 
     TDM2421ModemRxDemux rx_demux {};
 
