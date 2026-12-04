@@ -1,6 +1,6 @@
 #include "rid/gnss_store.h"
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 #include <string.h>
 
@@ -144,4 +144,4 @@ TDM2421GnssSource TDM2421GnssStore::selectActive(TDM2421GnssRecord &out, uint32_
     return TDM2421GnssSource::NONE;
 }
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

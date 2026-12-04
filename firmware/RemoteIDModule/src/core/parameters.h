@@ -23,8 +23,8 @@ public:
     uint8_t bcast_powerup;
     uint32_t baudrate = 57600;
 
-#if defined(BOARD_TDM2421)
-    // Giá trị định danh mặc định của TDM2421 khi chưa nhận được gói BASIC_ID từ Flight Controller
+#if defined(TDM_ENABLE_EG800K)
+    // Giá trị định danh mặc định khi chưa nhận được gói BASIC_ID từ Flight Controller
     uint8_t ua_type = 2;       // 2 = Helicopter / Multirotor
     uint8_t id_type = 1;       // 1 = Serial Number (chuẩn ANSI/CTA-2063-A)
     char uas_id[21] = "1866ASDD0000VT5";
@@ -47,11 +47,11 @@ public:
     uint8_t done_init;
     uint8_t webserver_enable;
     uint8_t mavlink_sysid;
-#if defined(BOARD_TDM2421)
-    // TDM2421 dùng chung giao diện Wi-Fi SoftAP cho cả Web Dashboard cấu hình cục bộ (192.168.4.1)
+#if defined(TDM_ENABLE_EG800K)
+    // Dùng chung giao diện Wi-Fi SoftAP cho cả Web Dashboard cấu hình cục bộ (192.168.4.1)
     // và khung phát sóng OpenDroneID Vendor IE Beacon.
-    char wifi_ssid[21] = "TDM2421_Config";
-    char wifi_password[21] = "tdm2421@123";
+    char wifi_ssid[21] = TDM_DEFAULT_AP_SSID;
+    char wifi_password[21] = TDM_DEFAULT_AP_PASS;
 #else
     char wifi_ssid[21] = "";
     char wifi_password[21] = "ArduRemoteID";

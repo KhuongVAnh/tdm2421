@@ -1,6 +1,6 @@
 #include "c2/c2_bridge.h"
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 #include <string.h>
 
@@ -337,4 +337,4 @@ String TDM2421C2Bridge::statusJson(bool subscribed) const
 }
 #endif
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

@@ -1,11 +1,11 @@
 #include "modem/eg800k_modem.h"
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 #include <stdio.h>
 #include <string.h>
 
-#if defined(ARDUINO) && defined(BOARD_TDM2421)
+#if defined(ARDUINO) && defined(TDM_ENABLE_EG800K)
 #include "core/board_config.h"
 #include "core/debug.h"
 #endif
@@ -106,7 +106,7 @@ bool parseQiactIp(const char *response, char *out_ip, size_t out_cap)
 
 } // namespace Eg800kIpParser
 
-#if defined(ARDUINO) && defined(BOARD_TDM2421)
+#if defined(ARDUINO) && defined(TDM_ENABLE_EG800K)
 
 Eg800kModem eg800k_modem;
 
@@ -177,8 +177,8 @@ bool Eg800kModem::consumeSocketDropEvent()
 void Eg800kModem::pumpRx()
 {
     const uint32_t now_ms = millis();
-    while (Serial0.available()) {
-        const uint8_t b = (uint8_t)Serial0.read();
+    while (MODEM_SERIAL.available()) {
+        const uint8_t b = (uint8_t)MODEM_SERIAL.read();
         rx_demux_.feedByte(b, now_ms);
     }
     rx_demux_.checkTimeout(now_ms, 1000);
@@ -209,7 +209,7 @@ String Eg800kModem::sendAT(const String &cmd, uint32_t timeout_ms)
     pumpRx();
     rx_demux_.clearATText();
     tdmDebugPrintf(2, "[EG800K] >> %s\r\n", cmd.c_str());
-    Serial0.println(cmd);
+    MODEM_SERIAL.println(cmd);
 
     const uint32_t start = millis();
     while (millis() - start < timeout_ms) {
@@ -394,7 +394,7 @@ bool Eg800kModem::rawTcpOpen(const char *host, uint16_t port)
     const String cmd = "AT+QIOPEN=1,0,\"TCP\",\"" + String(host ? host : "") +
                        "\"," + String(port) + ",0,1";
     tdmDebugPrintf(2, "[RAW MQTT] >> %s\r\n", cmd.c_str());
-    Serial0.println(cmd);
+    MODEM_SERIAL.println(cmd);
 
     if (!waitFor("+QIOPEN: 0,0", 30000)) {
         raw_socket_ok_ = false;
@@ -419,7 +419,7 @@ bool Eg800kModem::rawTcpSend(const uint8_t *data, size_t len, uint32_t timeout_m
     if (!raw_socket_ok_) return false;
     rx_demux_.clearATText();
 
-    Serial0.println("AT+QISEND=0," + String((unsigned int)len));
+    MODEM_SERIAL.println("AT+QISEND=0," + String((unsigned int)len));
     if (!waitFor(">", 500)) {
         raw_send_error_++;
         raw_socket_ok_ = false;
@@ -430,7 +430,7 @@ bool Eg800kModem::rawTcpSend(const uint8_t *data, size_t len, uint32_t timeout_m
     }
 
     rx_demux_.clearATText();
-    Serial0.write(data, len);
+    MODEM_SERIAL.write(data, len);
 
     if (!waitFor("SEND OK", timeout_ms)) {
         raw_send_error_++;
@@ -495,6 +495,6 @@ Eg800kModemStatus Eg800kModem::getStatus() const
     return st;
 }
 
-#endif // ARDUINO && BOARD_TDM2421
+#endif // ARDUINO && TDM_ENABLE_EG800K
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

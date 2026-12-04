@@ -1,6 +1,6 @@
 # TDLOGY TDM2421 — Remote ID & MAVLink-over-MQTT C2 System
 
-Hệ thống tích hợp **Broadcast/Network OpenDroneID** và **Cầu nối điều khiển C2 hai chiều (MAVLink-over-MQTT 4G LTE)** trên phần cứng **TDLOGY TDM2421** (`ESP32-C3` + modem `Quectel EG800K`), đồng thời hỗ trợ biên dịch thử nghiệm trên kit `ESP32C3_DEV` và `ESP32S3_DEV`.
+Hệ thống tích hợp **Broadcast/Network OpenDroneID** và **Cầu nối điều khiển C2 hai chiều (MAVLink-over-MQTT 4G LTE)** trên phần cứng **TDLOGY TDM2421** (`ESP32-C3` + modem `Quectel EG800K`) và **ESP32-S3** (`DevKitC-1` / `SuperMini` ghép ngoài module `Quectel EG800K TDM2404`), đồng thời hỗ trợ biên dịch thử nghiệm trên kit `ESP32C3_DEV`.
 
 ## Cấu trúc thư mục
 
@@ -36,15 +36,17 @@ Hệ thống tích hợp **Broadcast/Network OpenDroneID** và **Cầu nối đi
 ## Lệnh nhanh (từ thư mục gốc)
 
 ```bash
-# 1. Build firmware cho mạch TDM2421 (mặc định MQTT_HZ=5 RID_ENABLE=1 DEBUG_LEVEL=1)
+# 1. Build firmware cho TDM2421 hoặc ESP32-S3 + TDM2404 (mặc định MQTT_HZ=5 RID_ENABLE=1 DEBUG_LEVEL=1)
 make build
+make build-s3
 
 # Tuỳ chỉnh tần số JSON Remote ID hoặc tắt tạm RID để chỉ chạy C2:
 make build MQTT_HZ=10 RID_ENABLE=1
-make build RID_ENABLE=0
+make build-s3 RID_ENABLE=0
 
 # 2. Nạp firmware vào mạch qua cáp USB
 make flash
+make flash-s3
 
 # 3. Chạy toàn bộ Unit Test (Firmware Core C++ + Qt6 C2 Bridge)
 make test

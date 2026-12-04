@@ -16,7 +16,7 @@ const char *mavlink_location_source_name(void);
 bool mavlink_fc_connected(void);
 String mavlink_fc_status_json(void);
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 // Tách từng frame MAVLink v1/v2 theo header từ luồng byte MQTT C2 uplink (không lọc theo bảng CRC_EXTRA).
 bool mavlink_parse_c2_uplink_byte(uint8_t c, uint8_t *out_frame, uint16_t &out_len);
 #endif

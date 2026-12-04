@@ -1,6 +1,6 @@
 #include "net/tdm_net_diag.h"
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 #include <stdio.h>
 #include <string.h>
@@ -490,4 +490,4 @@ bool TDM2421NetDiag::buildHeartbeat(const char *c2_tx_topic,
     return (n > 0 && (size_t)n < out_payload_cap);
 }
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

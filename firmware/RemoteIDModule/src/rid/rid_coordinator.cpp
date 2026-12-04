@@ -6,7 +6,7 @@
 #include "core/led.h"
 #include "core/options.h"
 #include "core/parameters.h"
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 #include "net/tdm_net_worker.h"
 #include "rid/gnss_store.h"
 #endif
@@ -82,7 +82,7 @@ static void run_fake_test_mode(void)
 }
 #endif
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 static void apply_gnss_record_to_location(const TDM2421GnssRecord &rec)
 {
     UAS_data.Location.Status = (ODID_status_t)rec.odid_status;
@@ -273,7 +273,7 @@ void RidCoordinator::setDataFromTransport(Transport &t)
 
 void RidCoordinator::transmitWireless(uint32_t now_ms)
 {
-#if !defined(BOARD_TDM2421) || TDM2421_ENABLE_RID
+#if !defined(TDM_ENABLE_EG800K) || TDM2421_ENABLE_RID
     static uint32_t last_update_wifi_nan_ms;
     if (g.wifi_nan_rate > 0 &&
         now_ms - last_update_wifi_nan_ms > 1000 / g.wifi_nan_rate) {
@@ -325,7 +325,7 @@ void RidCoordinator::step(MAVLinkSerial &mavlink1, MAVLinkSerial *mavlink2, WebI
     if (g.webserver_enable) {
         webif.update();
     }
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     tdm_net_worker.submit(UAS_data, g.wifi_channel);
 #endif
 
@@ -353,7 +353,7 @@ void RidCoordinator::step(MAVLinkSerial &mavlink1, MAVLinkSerial *mavlink2, WebI
     status_mavlink_connected = mavlink_fc_connected() || mav_location_fresh;
     status_mavlink_age_ms = transport_last_location_ms == 0 ? 0 :
                             now_ms - transport_last_location_ms;
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     tdm_net_worker.setMavLocationFresh(mav_location_fresh);
 #endif
 
@@ -362,7 +362,7 @@ void RidCoordinator::step(MAVLinkSerial &mavlink1, MAVLinkSerial *mavlink2, WebI
 
     setDataFromTransport(transport);
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     // Cơ chế chốt giữ định danh MAVLink (Sticky Identity Latch v7) tách rời khỏi nguồn tọa độ:
     // Chỉ cập nhật chốt khi thực sự nhận được bản tin định danh MỚI hợp lệ từ FC. Nhờ vậy khi cáp MAVLink
     // bị lỏng hoặc FC mất GPS phải chuyển sang tọa độ dự phòng của EG800K, mã UAS_ID / OperatorID / tọa độ Pilot
@@ -508,7 +508,7 @@ void RidCoordinator::step(MAVLinkSerial &mavlink1, MAVLinkSerial *mavlink2, WebI
         webif.update();
     }
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     static uint32_t last_rid_source_report_ms = 0;
     static String last_rid_source_reported = "";
     String rid_source_detail = status_data_source;
@@ -548,14 +548,14 @@ void RidCoordinator::step(MAVLinkSerial &mavlink1, MAVLinkSerial *mavlink2, WebI
 #endif
 #endif
 
-#if !defined(BOARD_TDM2421) || TDM2421_ENABLE_RID
+#if !defined(TDM_ENABLE_EG800K) || TDM2421_ENABLE_RID
     if (g.bcast_powerup) {
         if (!UAS_data.LocationValid) {
             UAS_data.Location.Status = ODID_STATUS_REMOTE_ID_SYSTEM_FAILURE;
             UAS_data.LocationValid = 1;
         }
     } else {
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         if (!selected_location_valid) {
             delay(1);
             return;

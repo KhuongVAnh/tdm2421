@@ -3,7 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if defined(ARDUINO)
+#include "core/board_config.h"
+#endif
+
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 struct TDM2421GNSSFix {
     bool valid;
@@ -35,7 +39,7 @@ bool parseGsa(const char *response, float &pdop, float &hdop, float &vdop, uint8
 
 } // namespace Eg800kGnssParser
 
-#if defined(ARDUINO) && defined(BOARD_TDM2421)
+#if defined(ARDUINO) && defined(TDM_ENABLE_EG800K)
 
 class Eg800kModem;
 
@@ -55,6 +59,6 @@ private:
 
 extern Eg800kGnss eg800k_gnss;
 
-#endif // ARDUINO && BOARD_TDM2421
+#endif // ARDUINO && TDM_ENABLE_EG800K
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

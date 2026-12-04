@@ -1,6 +1,6 @@
 #include "net/tdm_net_worker.h"
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 
 #include <esp_system.h>
 #include <string.h>
@@ -796,4 +796,4 @@ void TDM2421NetWorker::task()
     }
 }
 
-#endif // BOARD_TDM2421
+#endif // TDM_ENABLE_EG800K

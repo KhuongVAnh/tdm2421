@@ -7,7 +7,9 @@
       MQTT, OpenDroneID, cổng UART1 Flight Controller và thống kê cầu nối C2.
  */
 
-#if defined(BOARD_TDM2421)
+#include "core/board_config.h"
+
+#if defined(TDM_ENABLE_EG800K)
 
 #include <Arduino.h>
 #include <esp_timer.h>
@@ -33,7 +35,7 @@ static inline String renderTdmDashboardHtml()
     h.reserve(29500);
     h += F("<!doctype html><html><head><meta charset='utf-8'>");
     h += F("<meta name='viewport' content='width=device-width,initial-scale=1'>");
-    h += F("<title>TDM2421 Control</title><style>");
+    h += F("<title>" TDM_BOARD_NAME " Control</title><style>");
     h += F("body{font-family:Arial,sans-serif;margin:0;background:#f3f5f7;color:#18212b}"
            ".top{background:#172b4d;color:white;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}.top h1{margin:0;font-size:24px}"
            ".uptime-box{background:#0f1d36;border:1px solid #3b5998;border-radius:8px;padding:8px 14px;text-align:right;min-width:136px}"
@@ -58,7 +60,7 @@ static inline String renderTdmDashboardHtml()
     snprintf(init_uptime, sizeof(init_uptime), "%02llu:%02llu",
              (unsigned long long)(boot_sec / 60ULL),
              (unsigned long long)(boot_sec % 60ULL));
-    h += F("<div class='top'><div><h1>TDM2421 Local Dashboard</h1><div class='nav'><a href='/'>Status & Config</a><a href='/index.html'>ArduRemoteID Legacy</a><a href='/api/status'>JSON API</a></div></div>");
+    h += F("<div class='top'><div><h1>" TDM_BOARD_NAME " Local Dashboard</h1><div class='nav'><a href='/'>Status & Config</a><a href='/index.html'>ArduRemoteID Legacy</a><a href='/api/status'>JSON API</a></div></div>");
     h += F("<div class='uptime-box'><div class='uptime-lbl'>Uptime (từ lúc boot)</div><div class='uptime-val' id='uptime_clk'>");
     h += init_uptime;
     h += F("</div><div class='uptime-sub'>phút : giây</div></div></div>");
@@ -263,4 +265,4 @@ static inline String renderTdmDashboardHtml()
     return h;
 }
 
-#endif // BOARD_TDM2421
+#endif // TDM_ENABLE_EG800K

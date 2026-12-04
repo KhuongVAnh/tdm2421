@@ -11,7 +11,7 @@
 #include <freertos/semphr.h>
 #include "core/board_config.h"
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 
 struct TDM2421Config {
     char apn[33];                  // Tên điểm truy cập 4G của nhà mạng (ví dụ: v-internet)
@@ -59,4 +59,4 @@ private:
 
 extern TDM2421ConfigStore tdm_config;
 
-#endif // BOARD_TDM2421
+#endif // TDM_ENABLE_EG800K

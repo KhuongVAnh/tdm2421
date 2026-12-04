@@ -3,7 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if defined(ARDUINO)
+#include "core/board_config.h"
+#endif
+
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 namespace Eg800kTimeParser {
 // Chuyển chuỗi phản hồi "+QLTS: \"YYYY/MM/DD,HH:MM:SS±ZZ,...\"" sang Unix epoch (ms).
@@ -16,7 +20,7 @@ namespace Eg800kIpParser {
 bool parseQiactIp(const char *response, char *out_ip, size_t out_cap);
 } // namespace Eg800kIpParser
 
-#if defined(ARDUINO) && defined(BOARD_TDM2421)
+#if defined(ARDUINO) && defined(TDM_ENABLE_EG800K)
 
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
@@ -110,6 +114,6 @@ private:
 
 extern Eg800kModem eg800k_modem;
 
-#endif // ARDUINO && BOARD_TDM2421
+#endif // ARDUINO && TDM_ENABLE_EG800K
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

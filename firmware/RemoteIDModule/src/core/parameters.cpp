@@ -45,7 +45,7 @@ static void commit_nvs_write(esp_err_t err, const char *name)
 
 const Parameters::Param Parameters::params[] = {
     { "LOCK_LEVEL",    Parameters::ParamType::INT8,   (const void*)&g.lock_level,          0, -1, 2 },
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     { "UAS_TYPE",      Parameters::ParamType::UINT8,  (const void*)&g.ua_type,             2, 0, 15 },
     { "UAS_ID_TYPE",   Parameters::ParamType::UINT8,  (const void*)&g.id_type,             1, 0, 4 },
 #else
@@ -313,7 +313,7 @@ void Parameters::init(void)
         }
     }
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     // Khôi phục tự động cho các mạch từng nạp bản firmware cũ lưu UAS_TYPE=0 / UAS_ID rỗng trong NVS,
     // đảm bảo BasicID[0] luôn hợp lệ ngay khi bật nguồn.
     if (g.ua_type == 0) {

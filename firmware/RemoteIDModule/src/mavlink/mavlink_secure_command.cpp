@@ -7,7 +7,7 @@
 #include "core/version.h"
 #include "core/parameters.h"
 
-#if !defined(BOARD_TDM2421)
+#if !defined(TDM_ENABLE_EG800K)
 
 /*
   handle a SECURE_COMMAND
@@ -145,4 +145,4 @@ send_reply:
     mavlink_msg_secure_command_reply_send_struct(chan, &reply);
 }
 
-#endif // !BOARD_TDM2421
+#endif // !TDM_ENABLE_EG800K

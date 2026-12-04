@@ -1,13 +1,13 @@
 #include "modem/eg800k_gnss.h"
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(ARDUINO) && defined(BOARD_TDM2421)
+#if defined(ARDUINO) && defined(TDM_ENABLE_EG800K)
 #include <Arduino.h>
 #include <opendroneid.h>
 #include "core/debug.h"
@@ -198,7 +198,7 @@ bool parseGsa(const char *response, float &pdop, float &hdop, float &vdop, uint8
 
 } // namespace Eg800kGnssParser
 
-#if defined(ARDUINO) && defined(BOARD_TDM2421)
+#if defined(ARDUINO) && defined(TDM_ENABLE_EG800K)
 
 Eg800kGnss eg800k_gnss;
 
@@ -336,6 +336,6 @@ bool Eg800kGnss::getLatestFix(TDM2421GNSSFix &out, uint32_t max_age_ms) const
     return true;
 }
 
-#endif // ARDUINO && BOARD_TDM2421
+#endif // ARDUINO && TDM_ENABLE_EG800K
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

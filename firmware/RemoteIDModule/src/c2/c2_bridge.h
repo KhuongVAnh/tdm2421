@@ -4,7 +4,11 @@
 #include <stdint.h>
 #include "mavlink/mavlink_framer.h"
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if defined(ARDUINO)
+#include "core/board_config.h"
+#endif
+
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -106,4 +110,4 @@ private:
 
 extern TDM2421C2Bridge tdm2421_c2;
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

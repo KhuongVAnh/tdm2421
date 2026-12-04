@@ -94,6 +94,10 @@ function page_fill_json_html(json) {
                         document.getElementById("STATUS:BOARD").innerText = "JW_TBD";
                     } else if (json[v] == "6") {
                         document.getElementById("STATUS:BOARD").innerText = "mRo-RID";
+                    } else if (json[v] == "13") {
+                        document.getElementById("STATUS:BOARD").innerText = "TDM2421";
+                    } else if (json[v] == "14") {
+                        document.getElementById("STATUS:BOARD").innerText = "ESP32S3_TDM2404";
                     } else {
                         document.getElementById("STATUS:BOARD").innerText = "unknown:" + json[v];
                     }

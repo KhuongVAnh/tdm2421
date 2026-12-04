@@ -1,5 +1,5 @@
 /*
-  Giao tiếp MAVLink nối tiếp với Flight Controller (UART1 trên TDM2421):
+  Giao tiếp MAVLink nối tiếp với Flight Controller (UART1 trên TDM2421 & ESP32S3_TDM2404):
     1. Chiều C2 Uplink (MQTT -> FC)  : Xả trực tiếp các frame lệnh nhị phân từ hàng đợi C2 ra Serial1;
        tắt hoàn toàn mọi gói tự sinh của ESP32 (banner ASCII, HEARTBEAT, ARM_STATUS, PARAM_VALUE)
        để không gây nhiễu đường truyền giữa FC và QGroundControl.
@@ -16,7 +16,7 @@
 #include "core/version.h"
 #include "core/parameters.h"
 #include "core/debug.h"
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 #include "c2/c2_bridge.h"
 #include "mavlink/mavlink_framer.h"
 #include "rid/gnss_store.h"
@@ -60,6 +60,7 @@ const char *mavlink_location_source_name(void)
     }
 }
 
+// Coi FC đang kết nối nếu nhận được HEARTBEAT (không phải GCS) hoặc bất kỳ frame MAVLink hợp lệ nào trong 3.5s gần nhất.
 bool mavlink_fc_connected(void)
 {
     const uint32_t now_ms = millis();
@@ -112,6 +113,7 @@ static uint16_t mav_direction_from_cdeg(uint16_t hdg)
     return hdg == UINT16_MAX ? 36100U : hdg;
 }
 
+// Tính tốc độ ngang tổng hợp sqrt(vx^2 + vy^2) (cm/s), giới hạn ở ngưỡng tối đa hợp lệ của OpenDroneID (254.25 m/s; 25500 = unknown).
 static uint16_t mav_speed_horizontal_cms(int16_t vx, int16_t vy)
 {
     const float speed = sqrtf(float(vx) * float(vx) + float(vy) * float(vy));
@@ -143,7 +145,7 @@ mavlink_system_t mavlink_system = {0, MAV_COMP_ID_ODID_TXRX_1};
 
 void comm_send_buffer(mavlink_channel_t chan, const uint8_t *buf, uint8_t len)
 {
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     // Giữ đường truyền UART1 TX xuống FC hoàn toàn sạch cho các frame C2 từ MQTT.
     (void)chan;
     (void)buf;
@@ -167,7 +169,7 @@ MAVLinkSerial::MAVLinkSerial(HardwareSerial &_serial, mavlink_channel_t _chan) :
 
 void MAVLinkSerial::init(void)
 {
-#if !defined(BOARD_TDM2421)
+#if !defined(TDM_ENABLE_EG800K)
     serial.printf("ArduRemoteID version %u.%u %08x\n",
                   FW_VERSION_MAJOR, FW_VERSION_MINOR, GIT_VERSION);
 #endif
@@ -176,8 +178,9 @@ void MAVLinkSerial::init(void)
 
 void MAVLinkSerial::update(void)
 {
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     // Chỉ duy nhất loop() (qua mavlink1 trên MAVLINK_COMM_0) ghi lệnh C2 từ MQTT xuống Serial1.
+    // Xả tối đa 4 frame/vòng để tránh một đợt lệnh dồn làm nghẽn việc đọc UART1 RX hoặc phát Wi-Fi/BLE.
     if (chan == MAVLINK_COMM_0 && tdm2421_c2.isEnabled()) {
         uint8_t c2_frame[TDM2421_C2_MAX_FRAME_LEN] {};
         uint16_t c2_len = 0;
@@ -246,7 +249,7 @@ void MAVLinkSerial::update_receive(void)
     mavlink_status_t status;
     status.packet_rx_drop_count = 0;
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     static TDM2421MavlinkFramer c2_dl_framer;
     const bool c2_forward = (chan == MAVLINK_COMM_0 &&
                              tdm2421_c2.isEnabled() &&
@@ -258,7 +261,7 @@ void MAVLinkSerial::update_receive(void)
     fc_rx_bytes_total += nbytes;
     for (uint16_t i = 0; i < nbytes; i++) {
         const uint8_t c = (uint8_t)serial.read();
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         // Luôn tách khung liên tục để giữ đồng bộ biên frame; chỉ đẩy vào buffer C2 khi MQTT sẵn sàng.
         if (chan == MAVLINK_COMM_0 && c2_dl_framer.feedByte(c) && c2_forward) {
             tdm2421_c2.pushDownlinkFrame(c2_dl_framer.frameData(),
@@ -268,7 +271,7 @@ void MAVLinkSerial::update_receive(void)
 #endif
         // Parse song song nội bộ (chỉ đọc) để lấy dữ liệu Remote ID & trạng thái FC.
         if (mavlink_parse_char(chan, c, &msg, &status)) {
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
             // Tự phục hồi đồng bộ khung: khi mavlink_parse_char vừa xác nhận kết thúc đúng 1 gói hợp lệ
             // (đã qua kiểm tra CRC X.25), byte hiện tại chắc chắn là cuối frame. Nếu c2_dl_framer vẫn
             // chưa về trạng thái WAIT_STX (do lệch pha lúc mới bật hoặc tràn FIFO), reset ngay lập tức.
@@ -281,7 +284,7 @@ void MAVLinkSerial::update_receive(void)
         }
     }
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     const uint32_t now_ms = millis();
     if ((mav_rx_bytes > 0 || mav_rx_frames > 0) &&
         now_ms - last_mav_rx_report_ms >= 2000) {
@@ -317,6 +320,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
 
     switch (msg.msgid) {
     case MAVLINK_MSG_ID_HEARTBEAT: {
+        // Chỉ ghi nhận HEARTBEAT từ FC thật (bỏ qua GCS và chính component RemoteID) để chốt sysid/compid và trạng thái kết nối.
         mavlink_heartbeat_t hb;
         mavlink_msg_heartbeat_decode(&msg, &hb);
         if (msg.sysid > 0 && hb.type != MAV_TYPE_GCS &&
@@ -333,10 +337,11 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         break;
     }
     case MAVLINK_MSG_ID_OPEN_DRONE_ID_LOCATION: {
+        // Nguồn tọa độ ưu tiên 1: gói OPEN_DRONE_ID_LOCATION gốc do FC xuất; kiểm tra biên hợp lệ trước khi nạp vào kho GNSS chung.
         mavlink_msg_open_drone_id_location_decode(&msg, &location);
         last_native_odid_location_ms = now_ms;
         mav_rid_location_source = MAVRIDLocationSource::OPEN_DRONE_ID_LOCATION;
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         if (location.latitude >= -900000000L && location.latitude <= 900000000L &&
             location.longitude >= -1800000000L && location.longitude <= 1800000000L &&
             (location.latitude != 0 || location.longitude != 0)) {
@@ -415,7 +420,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         last_location_ms = now_ms;
         last_location_timestamp = location.timestamp;
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         {
             TDM2421GnssRecord rec {};
             rec.valid = true;
@@ -444,6 +449,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         break;
     }
     case MAVLINK_MSG_ID_GPS_RAW_INT: {
+        // Nguồn tọa độ dự phòng 2: chỉ dùng khi cả OPEN_DRONE_ID_LOCATION và GLOBAL_POSITION_INT đều cũ quá 2 giây.
         if ((last_native_odid_location_ms != 0 &&
              now_ms - last_native_odid_location_ms <= 2000) ||
             (last_global_position_ms != 0 &&
@@ -453,12 +459,15 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
 
         mavlink_gps_raw_int_t p;
         mavlink_msg_gps_raw_int_decode(&msg, &p);
+        // Yêu cầu tối thiểu fix 2D (fix_type >= 2) và tọa độ hợp lệ khác (0, 0).
         if (p.fix_type < 2 || p.lat < -900000000L || p.lat > 900000000L ||
             p.lon < -1800000000L || p.lon > 1800000000L ||
             (p.lat == 0 && p.lon == 0)) {
             break;
         }
 
+        // Các giá trị sentinel chuẩn OpenDroneID cho trường GPS_RAW_INT không có:
+        // direction=36100 (unknown), speed_horizontal=25500 (unknown), speed_vertical=6300 (unknown), height=-1000m (unknown).
         memset(&location, 0, sizeof(location));
         location.target_system = 0;
         location.target_component = 0;
@@ -485,7 +494,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         last_location_ms = now_ms;
         last_location_timestamp = location.timestamp;
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         {
             TDM2421GnssRecord rec {};
             rec.valid = true;
@@ -524,13 +533,14 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
             tdmDebugPrintf(2, "MAVLink: got BasicID\r\n");
         }
         mavlink_msg_open_drone_id_basic_id_decode(&msg, &basic_id_tmp);
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         char dbg_uas_id[21] = {};
         memcpy(dbg_uas_id, basic_id_tmp.uas_id, 20);
         tdmDebugPrintf(2, "[MAV RID RX] BASIC_ID sys=%u comp=%u id_type=%u ua_type=%u uas_id='%s'\r\n",
                        (unsigned)msg.sysid, (unsigned)msg.compid,
                        (unsigned)basic_id_tmp.id_type, (unsigned)basic_id_tmp.ua_type, dbg_uas_id);
 #endif
+        // Chỉ cập nhật Basic ID khi chuỗi uas_id khác rỗng và id_type nằm trong dải hợp lệ của chuẩn OpenDroneID.
         if ((strlen((const char*)basic_id_tmp.uas_id) > 0) &&
             (basic_id_tmp.id_type > 0) &&
             (basic_id_tmp.id_type <= MAV_ODID_ID_TYPE_SPECIFIC_SESSION_ID)) {
@@ -548,7 +558,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
     }
     case MAVLINK_MSG_ID_OPEN_DRONE_ID_SELF_ID: {
         mavlink_msg_open_drone_id_self_id_decode(&msg, &self_id);
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         char dbg_self_desc[24] = {};
         memcpy(dbg_self_desc, self_id.description, 23);
         tdmDebugPrintf(2, "[MAV RID RX] SELF_ID sys=%u comp=%u type=%u description='%s'\r\n",
@@ -567,7 +577,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         const bool op_loc_valid = valid_operator_location(system_tmp.operator_latitude,
                                                           system_tmp.operator_longitude,
                                                           system_tmp.operator_altitude_geo);
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         tdmDebugPrintf(2, "[MAV RID RX] SYSTEM sys=%u comp=%u op_loc_type=%u op_lat=%.7f op_lon=%.7f op_alt=%.1f area_count=%u radius=%u ts=%lu %s\r\n",
                        (unsigned)msg.sysid, (unsigned)msg.compid,
                        (unsigned)system_tmp.operator_location_type,
@@ -595,7 +605,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         }
         mavlink_open_drone_id_system_update_t pkt_system_update;
         mavlink_msg_open_drone_id_system_update_decode(&msg, &pkt_system_update);
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         tdmDebugPrintf(2, "[MAV RID RX] SYSTEM_UPDATE sys=%u comp=%u op_lat=%.7f op_lon=%.7f op_alt=%.1f ts=%lu\r\n",
                        (unsigned)msg.sysid, (unsigned)msg.compid,
                        pkt_system_update.operator_latitude * 1.0e-7,
@@ -607,12 +617,13 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
                                                           pkt_system_update.operator_longitude,
                                                           pkt_system_update.operator_altitude_geo);
         if (!op_loc_valid) {
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
             tdmDebugPrintf(2, "[MAV RID RX] SYSTEM_UPDATE REJECT_INVALID_OP_LOC sys=%u comp=%u\r\n",
                            (unsigned)msg.sysid, (unsigned)msg.compid);
 #endif
             break;
         }
+        // SYSTEM_UPDATE chỉ cập nhật tọa độ người lái lên gói SYSTEM đã nhận trước đó (last_system_ms != 0).
         system.operator_latitude = pkt_system_update.operator_latitude;
         system.operator_longitude = pkt_system_update.operator_longitude;
         system.operator_altitude_geo = pkt_system_update.operator_altitude_geo;
@@ -628,7 +639,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
     }
     case MAVLINK_MSG_ID_OPEN_DRONE_ID_OPERATOR_ID: {
         mavlink_msg_open_drone_id_operator_id_decode(&msg, &operator_id);
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         char dbg_operator_id[21] = {};
         memcpy(dbg_operator_id, operator_id.operator_id, 20);
         tdmDebugPrintf(2, "[MAV RID RX] OPERATOR_ID sys=%u comp=%u type=%u id='%s'\r\n",
@@ -641,7 +652,7 @@ void MAVLinkSerial::process_packet(mavlink_status_t &status, mavlink_message_t &
         last_operator_id_ms = now_ms;
         break;
     }
-#if !defined(BOARD_TDM2421)
+#if !defined(TDM_ENABLE_EG800K)
     case MAVLINK_MSG_ID_PARAM_REQUEST_LIST: {
         param_next = g.find_by_index_float(0);
         param_request_last_ms = millis();
@@ -702,7 +713,10 @@ void MAVLinkSerial::arm_status_send(void)
     mavlink_msg_open_drone_id_arm_status_send(chan, status, reason);
 }
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
+// Tách từng frame MAVLink v1/v2 từ luồng byte MQTT C2 uplink (gọi duy nhất trong task tdm_mqtt).
+// Dùng TDM2421MavlinkFramer theo header thay vì mavlink_parse_char để chuyển tiếp nguyên vẹn cả các gói
+// MAVLink mới từ QGC/GCS mà bảng CRC_EXTRA cũ trên ESP32 không định nghĩa.
 bool mavlink_parse_c2_uplink_byte(uint8_t c, uint8_t *out_frame, uint16_t &out_len)
 {
     out_len = 0;

@@ -3,7 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if defined(ARDUINO)
+#include "core/board_config.h"
+#endif
+
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 static constexpr size_t TDM2421_MODEM_AT_BUF_SIZE = 2048;
 static constexpr size_t TDM2421_MODEM_LINE_BUF_SIZE = 192;
@@ -100,4 +104,4 @@ private:
     bool pingresp_seen_ = false;
 };
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

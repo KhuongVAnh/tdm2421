@@ -32,16 +32,16 @@ DEBUG_LEVEL ?= 1
 SRC_FILES := $(shell find src -type f \( -name '*.cpp' -o -name '*.h' \))
 ROMFS_ASSETS := web/*.html web/js/*.js web/styles/*.css web/images/*.jpg web/images/*.png public_keys/*.dat
 
-.PHONY: tdm2421 all headers gitversion setup boards checkdev clean esp32s3dev esp32c3dev tdm2421-test esp32s3dev-test esp32c3dev-test
+.PHONY: tdm2421 esp32s3 all headers gitversion setup boards checkdev clean esp32c3dev tdm2421-test esp32s3-test esp32c3dev-test
 
-# Luôn dùng -B cho target tdm2421 để đảm bảo đổi cờ MQTT_HZ/RID_ENABLE/DEBUG_LEVEL sẽ build lại sạch
+# Luôn dùng -B cho target tdm2421 và esp32s3 để đảm bảo đổi cờ MQTT_HZ/RID_ENABLE/DEBUG_LEVEL sẽ build lại sạch
 tdm2421:
 	$(MAKE) -B ArduRemoteID-TDM2421.bin MQTT_HZ=$(MQTT_HZ) RID_ENABLE=$(RID_ENABLE) DEBUG_LEVEL=$(DEBUG_LEVEL)
 
-all: tdm2421 esp32c3dev esp32s3dev
+esp32s3:
+	$(MAKE) -B ArduRemoteID-ESP32S3_TDM2404.bin MQTT_HZ=$(MQTT_HZ) RID_ENABLE=$(RID_ENABLE) DEBUG_LEVEL=$(DEBUG_LEVEL)
 
-esp32s3dev: CHIP=esp32s3
-esp32s3dev: ArduRemoteID-ESP32S3_DEV.bin
+all: tdm2421 esp32s3 esp32c3dev
 
 esp32c3dev: CHIP=esp32c3
 esp32c3dev: ArduRemoteID-ESP32C3_DEV.bin
@@ -51,6 +51,12 @@ ArduRemoteID-TDM2421.bin: CHIP=esp32c3
 ArduRemoteID-TDM2421.bin: ESP32_FQBN=esp32:esp32:esp32c3:CDCOnBoot=cdc,FlashMode=dio,PartitionScheme=min_spiffs
 ArduRemoteID-TDM2421.bin: EXTRA_BUILD_FLAGS=-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DTDM2421_MQTT_HZ=$(MQTT_HZ) -DTDM2421_ENABLE_RID=$(RID_ENABLE) -DTDM2421_DEBUG_LEVEL=$(DEBUG_LEVEL)
 ArduRemoteID-TDM2421.bin: APP_PARTITION_SIZE=1966080
+
+# ESP32-S3 (DevKitC-1 & SuperMini) + TDM2404 dùng USB Native CDC, Flash DIO 4MB (tương thích 4MB/8MB/16MB)
+ArduRemoteID-ESP32S3_TDM2404.bin: CHIP=esp32s3
+ArduRemoteID-ESP32S3_TDM2404.bin: ESP32_FQBN=esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=dio,FlashSize=4M,PartitionScheme=min_spiffs
+ArduRemoteID-ESP32S3_TDM2404.bin: EXTRA_BUILD_FLAGS=-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DTDM2421_MQTT_HZ=$(MQTT_HZ) -DTDM2421_ENABLE_RID=$(RID_ENABLE) -DTDM2421_DEBUG_LEVEL=$(DEBUG_LEVEL)
+ArduRemoteID-ESP32S3_TDM2404.bin: APP_PARTITION_SIZE=1966080
 
 # Cài đặt core ESP32 2.0.3 và thư viện LED NeoPixel cho môi trường mới
 setup:
@@ -110,8 +116,9 @@ clean:
 	rm -rf *.bin $(BUILD_DIR) build-* src/third_party/romfs_files.h src/core/git-version.h
 
 # Các bản build phát tọa độ giả lập cố định (phục vụ kiểm thử bàn máy khi chưa nối FC/GPS)
-esp32s3dev-test:
-	$(MAKE) -B ArduRemoteID-ESP32S3_DEV.bin CHIP=esp32s3 EXTRA_BUILD_FLAGS="-DENABLE_RID_FAKE_TEST"
+esp32s3-test:
+	$(MAKE) -B ArduRemoteID-ESP32S3_TDM2404.bin CHIP=esp32s3 MQTT_HZ=$(MQTT_HZ) DEBUG_LEVEL=$(DEBUG_LEVEL) \
+		EXTRA_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DTDM2421_MQTT_HZ=$(MQTT_HZ) -DTDM2421_ENABLE_RID=1 -DTDM2421_DEBUG_LEVEL=$(DEBUG_LEVEL) -DENABLE_RID_FAKE_TEST"
 
 esp32c3dev-test:
 	$(MAKE) -B ArduRemoteID-ESP32C3_DEV.bin CHIP=esp32c3 EXTRA_BUILD_FLAGS="-DENABLE_RID_FAKE_TEST"

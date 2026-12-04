@@ -11,7 +11,7 @@
 #include "rid/status.h"
 #include "third_party/romfs.h"
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 #include <esp_timer.h>
 #include <opendroneid.h>
 #include "net/tdm_net_worker.h"
@@ -39,7 +39,7 @@ class ROMFS_Handler : public RequestHandler {
     bool canHandle(HTTPMethod method, String uri) override
     {
         (void)method;
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
         if (uri == "/") {
             return false;
         }
@@ -107,7 +107,7 @@ class AJAX_Handler : public RequestHandler {
     }
 } AJAX_Handler;
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 // Đăng ký toàn bộ các endpoint HTTP chuyên biệt cho phần cứng TDM2421.
 static void setupTDM2421Routes()
 {
@@ -286,7 +286,7 @@ static void setupTDM2421Routes()
 
         server.send(200, "text/html",
                     "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                    "<h2>Configuration saved</h2><p>TDM2421 is rebooting. Reconnect to the configured Wi-Fi AP, then open <b>http://192.168.4.1</b>.</p>");
+                    "<h2>Configuration saved</h2><p>" TDM_BOARD_NAME " is rebooting. Reconnect to the configured Wi-Fi AP, then open <b>http://192.168.4.1</b>.</p>");
         delay(800);
         ESP.restart();
     });
@@ -299,7 +299,7 @@ void WebInterface::init(void)
     const IPAddress myIP = WiFi.softAPIP();
     Serial.printf("WAP IP %s\r\n", myIP.toString().c_str());
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     setupTDM2421Routes();
 #endif
 

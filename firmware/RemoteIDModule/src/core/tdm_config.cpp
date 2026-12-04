@@ -1,6 +1,6 @@
 #include "core/tdm_config.h"
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 
 #include <Preferences.h>
 #include <string.h>
@@ -13,9 +13,9 @@ static const char *DEFAULT_MQTT_HOST    = "103.253.20.32";
 static const uint16_t DEFAULT_MQTT_PORT = 10002;
 static const char *DEFAULT_MQTT_USER    = "pilot";
 static const char *DEFAULT_MQTT_PASS    = "pilot123";
-static const char *DEFAULT_MQTT_CLIENT  = "P3000M_TDM2421";
+static const char *DEFAULT_MQTT_CLIENT  = TDM_DEFAULT_MQTT_CLIENT;
 static const char *DEFAULT_MQTT_TOPIC   = "p3000m/data";
-static const char *DEFAULT_DEVICE_ID    = "TDM2421";
+static const char *DEFAULT_DEVICE_ID    = TDM_DEFAULT_DEVICE_ID;
 static const char *DEFAULT_VERSION      = "V1.0";
 static const char *DEFAULT_BANDWIDTH    = "20MHz";
 static const bool DEFAULT_C2_ENABLE     = true;
@@ -315,4 +315,4 @@ String TDM2421ConfigStore::configJson() const
     return s;
 }
 
-#endif // BOARD_TDM2421
+#endif // TDM_ENABLE_EG800K

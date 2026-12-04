@@ -1,6 +1,6 @@
 #include "modem/modem_rx_demux.h"
 
-#if !defined(ARDUINO) || defined(BOARD_TDM2421)
+#if !defined(ARDUINO) || defined(TDM_ENABLE_EG800K)
 
 #include <stdio.h>
 #include <string.h>
@@ -351,4 +351,4 @@ void TDM2421ModemRxDemux::processMqttPackets(PublishCallback on_publish, void *c
     }
 }
 
-#endif // !ARDUINO || BOARD_TDM2421
+#endif // !ARDUINO || TDM_ENABLE_EG800K

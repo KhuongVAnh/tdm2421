@@ -3,8 +3,9 @@
 #include <Arduino.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include "core/board_config.h"
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 
 #ifndef TDM2421_DEBUG_LEVEL
 #define TDM2421_DEBUG_LEVEL 1
@@ -71,7 +72,7 @@ static inline void tdmDebugPrintln(int level, const char *s)
 
 #else
 
-// Giữ nguyên hành vi in log gốc trên các board không phải BOARD_TDM2421.
+// Giữ nguyên hành vi in log gốc trên các board không dùng modem EG800K.
 static inline void tdmDebugPrintf(int level, const char *fmt, ...)
 {
     (void)level;
@@ -93,4 +94,4 @@ static inline void tdmDebugPrintln(int level, const char *s)
     if (s) Serial.println(s);
 }
 
-#endif // BOARD_TDM2421
+#endif // TDM_ENABLE_EG800K

@@ -14,7 +14,7 @@
 #include <opendroneid.h>
 #include "core/board_config.h"
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -84,4 +84,4 @@ private:
 
 extern TDM2421NetWorker tdm_net_worker;
 
-#endif // BOARD_TDM2421
+#endif // TDM_ENABLE_EG800K

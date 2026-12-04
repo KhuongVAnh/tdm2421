@@ -20,7 +20,7 @@
 #include "rid/rid_coordinator.h"
 #include "http/web_interface.h"
 
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 #include "net/tdm_net_worker.h"
 #include "c2/c2_bridge.h"
 #include "rid/gnss_store.h"
@@ -28,7 +28,7 @@
 
 // Kênh MAVLink 0 trên UART1 nối trực tiếp với cổng TELEM của Flight Controller
 static MAVLinkSerial mavlink1{Serial1, MAVLINK_COMM_0};
-#if !defined(BOARD_TDM2421)
+#if !defined(TDM_ENABLE_EG800K)
 // Trên các kit dev không có modem 4G, cổng USB Serial được dùng làm kênh MAVLink phụ để test với SITL
 static MAVLinkSerial mavlink2{Serial, MAVLINK_COMM_1};
 #endif
@@ -39,7 +39,7 @@ void setup()
     // Tắt bộ phát hiện sụt áp (brownout) để tránh reset giả khi dòng đỉnh 4G/Wi-Fi tăng đột ngột lúc khởi động
     WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
 
-#if defined(BOARD_TDM2421)
+#if defined(PIN_SIM_PWR_EN)
     // QUAN TRỌNG khi cấp nguồn ngoài qua chân VIN trên mạch TDM2421:
     // Phải kích chân cấp nguồn SIM_PWR_EN (GPIO2) lên mức HIGH ngay đầu hàm setup() — trước cả
     // khi đọc NVS, bật Wi-Fi và khởi tạo các dịch vụ khác — để ổn áp cấp cho modem EG800K kịp ổn định.
@@ -57,9 +57,9 @@ void setup()
     // Khởi tạo Wi-Fi SoftAP sớm nếu bật Web Dashboard (192.168.4.1)
     rid_coordinator.initWifiApIfEnabled();
 
-    // Khởi tạo cổng Serial phục vụ in log chẩn đoán (trên TDM2421 là USB CDC gốc)
+    // Khởi tạo cổng Serial phục vụ in log chẩn đoán (USB CDC gốc trên TDM2421 & ESP32S3_TDM2404)
     Serial.begin(g.baudrate);
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
     // Đặt timeout ghi USB CDC = 0 ms để khi bay thực tế (không cắm cáp USB vào máy tính),
     // các lệnh in log không bao giờ bị treo chờ host đọc làm khựng luồng C2/MAVLink.
@@ -75,19 +75,22 @@ void setup()
     Serial1.setRxBufferSize(4096);
     Serial1.begin(g.baudrate, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
 
-#if defined(BOARD_TDM2421)
-    tdmDebugPrintf(1, "[TDM2421] SIM power: GPIO%d = HIGH (enabled early)\r\n", (int)PIN_SIM_PWR_EN);
-
+#if defined(TDM_ENABLE_EG800K)
+#if defined(PIN_SIM_PWR_EN)
+    tdmDebugPrintf(1, "[%s] SIM power: GPIO%d = HIGH (enabled early)\r\n", TDM_BOARD_NAME, (int)PIN_SIM_PWR_EN);
+#endif
+#if defined(PIN_SIM_DTR)
     // Giữ chân DTR của modem EG800K ở mức HIGH để modem không tự rơi vào chế độ ngủ
     pinMode(PIN_SIM_DTR, OUTPUT);
     digitalWrite(PIN_SIM_DTR, HIGH);
-    tdmDebugPrintf(1, "[TDM2421] SIM DTR: GPIO%d = HIGH\r\n", (int)PIN_SIM_DTR);
+    tdmDebugPrintf(1, "[%s] SIM DTR: GPIO%d = HIGH\r\n", TDM_BOARD_NAME, (int)PIN_SIM_DTR);
+#endif
 
-    // UART0 nối cứng với modem Quectel EG800K ở tốc độ cao 460800 bps
-    Serial0.setRxBufferSize(4096);
-    Serial0.begin(SIM_UART_BAUD, SERIAL_8N1, PIN_SIM_UART_RX, PIN_SIM_UART_TX);
-    tdmDebugPrintf(1, "[TDM2421] EG800K UART started: baud=%u RX=GPIO%d TX=GPIO%d\r\n",
-                   (unsigned)SIM_UART_BAUD, (int)PIN_SIM_UART_RX, (int)PIN_SIM_UART_TX);
+    // UART nối với modem Quectel EG800K ở tốc độ cao 460800 bps
+    MODEM_SERIAL.setRxBufferSize(4096);
+    MODEM_SERIAL.begin(SIM_UART_BAUD, SERIAL_8N1, PIN_SIM_UART_RX, PIN_SIM_UART_TX);
+    tdmDebugPrintf(1, "[%s] EG800K UART started: baud=%u RX=GPIO%d TX=GPIO%d\r\n",
+                   TDM_BOARD_NAME, (unsigned)SIM_UART_BAUD, (int)PIN_SIM_UART_RX, (int)PIN_SIM_UART_TX);
 
     // Khởi tạo kho tọa độ kép (FC + EG800K) và bộ đệm cầu nối C2 trước khi bật task nền 4G/MQTT
     tdm2421_gnss.begin();
@@ -99,7 +102,7 @@ void setup()
     rid_coordinator.init();
 
     mavlink1.init();
-#if !defined(BOARD_TDM2421)
+#if !defined(TDM_ENABLE_EG800K)
     mavlink2.init();
 #endif
 
@@ -117,7 +120,7 @@ void setup()
 void loop()
 {
     // Thực thi một chu kỳ xử lý chính: đọc/xả MAVLink FC -> chọn nguồn GPS -> cập nhật Web -> phát RID
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
     rid_coordinator.step(mavlink1, nullptr, webif);
 #else
     rid_coordinator.step(mavlink1, &mavlink2, webif);
