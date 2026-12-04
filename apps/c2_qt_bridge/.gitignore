@@ -1,0 +1,6 @@
+# Thư mục build CMake / Qt Creator cục bộ
+build/
+build-*/
+CMakeLists.txt.user*
+*.user
+compile_commands.json

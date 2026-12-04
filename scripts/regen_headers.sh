@@ -1,23 +1,14 @@
 #!/bin/bash
-# re-generate mavlink headers, assumes pymavlink is installed
+# Re-generate MAVLink v2 C headers from XML definitions (requires pymavlink)
+set -e
 
-echo "Generating mavlink2 headers"
-rm -rf libraries/mavlink2/generated
-mavgen.py --wire-protocol 2.0 --lang C modules/mavlink/message_definitions/v1.0/all.xml -o libraries/mavlink2/generated
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-echo "Generating DroneCAN headers for libcanard"
-rm -rf libraries/DroneCAN_generated
-python3 modules/dronecan_dsdlc/dronecan_dsdlc.py -O libraries/DroneCAN_generated modules/DSDL/uavcan modules/DSDL/dronecan modules/DSDL/com
+echo "Generating mavlink2 headers..."
+rm -rf "$REPO_ROOT/firmware/libraries/mavlink2/generated"
+mavgen.py --wire-protocol 2.0 --lang C \
+    "$REPO_ROOT/firmware/modules/mavlink/message_definitions/v1.0/all.xml" \
+    -o "$REPO_ROOT/firmware/libraries/mavlink2/generated"
 
-# cope with horrible Arduino library handling
-PACKETS="NodeStatus GetNodeInfo HardwareVersion SoftwareVersion RestartNode dynamic_node_id remoteid param Log"
-for p in $PACKETS; do
-    (
-        cd libraries/DroneCAN_generated
-        ln -s include/*"$p"*.h .
-        ln -s src/*"$p"*.c .
-    )
-done
-
-(cd RemoteIDModule && ../scripts/git-version.sh)
-
+"$SCRIPT_DIR/git-version.sh" "$REPO_ROOT/firmware/RemoteIDModule/src/core/git-version.h"

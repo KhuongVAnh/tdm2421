@@ -1,17 +1,20 @@
-name: Build C2 Qt Bridge (Linux AppImage)
+name: Build C2 Qt Bridge & Run Tests
 
 on:
   push:
     branches:
       - c2
+      - master
     paths:
-      - "c2_qt_bridge/**"
+      - "apps/c2_qt_bridge/**"
+      - "firmware/RemoteIDModule/src/**"
+      - "tests/**"
       - ".github/workflows/c2_qt_bridge_appimage.yml"
   workflow_dispatch:
 
 jobs:
   build-linux-appimage:
-    name: Linux x86_64 AppImage (Ubuntu 22.04)
+    name: Firmware Unit Tests & Linux x86_64 AppImage
     runs-on: ubuntu-22.04
 
     steps:
@@ -42,6 +45,10 @@ jobs:
             wget \
             file
 
+      - name: Run Firmware Core Host Unit Tests
+        run: |
+          make -C tests test
+
       - name: Install Qt 6
         uses: jurplel/install-qt-action@v4
         with:
@@ -53,35 +60,35 @@ jobs:
 
       - name: Configure and build C2 Qt Bridge
         run: |
-          cmake -S c2_qt_bridge -B c2_qt_bridge/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build c2_qt_bridge/build --parallel
+          cmake -S apps/c2_qt_bridge -B apps/c2_qt_bridge/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build apps/c2_qt_bridge/build --parallel
 
-      - name: Run unit tests (ctest)
+      - name: Run Qt C2 Bridge unit tests (ctest)
         run: |
-          ctest --test-dir c2_qt_bridge/build --output-on-failure
+          ctest --test-dir apps/c2_qt_bridge/build --output-on-failure
 
       - name: Install into AppDir
         run: |
           rm -rf AppDir
-          DESTDIR="${PWD}/AppDir" cmake --install c2_qt_bridge/build --prefix /usr
+          DESTDIR="${PWD}/AppDir" cmake --install apps/c2_qt_bridge/build --prefix /usr
 
       - name: Package AppImage with linuxdeploy
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           LINUXDEPLOY_OUTPUT_VERSION: "${{ github.run_number }}"
         run: |
-          mkdir -p tools dist
-          wget -q -O tools/linuxdeploy-x86_64.AppImage \
+          mkdir -p tools_ci dist
+          wget -q -O tools_ci/linuxdeploy-x86_64.AppImage \
             https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          wget -q -O tools/linuxdeploy-plugin-qt-x86_64.AppImage \
+          wget -q -O tools_ci/linuxdeploy-plugin-qt-x86_64.AppImage \
             https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
-          chmod +x tools/linuxdeploy-x86_64.AppImage tools/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x tools_ci/linuxdeploy-x86_64.AppImage tools_ci/linuxdeploy-plugin-qt-x86_64.AppImage
 
           export QMAKE="$(command -v qmake || command -v qmake6)"
-          export PATH="${PWD}/tools:${PATH}"
+          export PATH="${PWD}/tools_ci:${PATH}"
           export LD_LIBRARY_PATH="$("$QMAKE" -query QT_INSTALL_LIBS):${LD_LIBRARY_PATH:-}"
 
-          ./tools/linuxdeploy-x86_64.AppImage \
+          ./tools_ci/linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
             -d AppDir/usr/share/applications/tdm2421_c2_bridge.desktop \
             -i AppDir/usr/share/icons/hicolor/scalable/apps/tdm2421_c2_bridge.svg \
