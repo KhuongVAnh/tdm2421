@@ -48,6 +48,8 @@ private:
                            const uint8_t *payload, size_t payload_len);
 
     void syncDropState();
+    void syncBrokerLiveness();
+    void checkMqttLiveness();
     void markMqttDisconnected(const char *fallback_reason);
     void drainPubacks();
     bool flushDiagEvents(const struct TDM2421Config &cfg);
@@ -79,7 +81,7 @@ private:
 
     uint32_t msg_count_ = 0;
     uint16_t mqtt_msg_id_ = 1;
-    uint32_t mqtt_last_ping_ms_ = 0;
+    TDM2421MqttLiveness mqtt_liveness_ {};
 };
 
 extern TDM2421NetWorker tdm_net_worker;

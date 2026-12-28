@@ -1,4 +1,5 @@
 {
     "ros.distro": "humble",
-    "cmake.sourceDirectory": "${workspaceFolder}/apps/c2_qt_bridge"
+    "cmake.sourceDirectory": "${workspaceFolder}/apps/c2_qt_bridge",
+    "antigravity.enableInlineDiff": true
 }

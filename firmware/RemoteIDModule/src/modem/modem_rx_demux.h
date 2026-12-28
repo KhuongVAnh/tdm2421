@@ -47,7 +47,9 @@ public:
 
     // Cờ trạng thái do parser ghi nhận.
     bool consumeSocketClosed();
+    bool consumePdpDeactivated();
     bool consumeProtocolError();
+    bool consumeRxActivity();
 
     bool takeConnack(uint8_t &out_rc);
     bool takeSuback(uint16_t &out_pid, uint8_t &out_rc);
@@ -89,7 +91,9 @@ private:
     uint8_t pkt_buf_[TDM2421_MQTT_MAX_RX_PKT] {};
 
     bool socket_closed_ = false;
+    bool pdp_deactivated_ = false;
     bool protocol_error_ = false;
+    bool rx_activity_ = false;
 
     bool connack_seen_ = false;
     uint8_t connack_rc_ = 0;

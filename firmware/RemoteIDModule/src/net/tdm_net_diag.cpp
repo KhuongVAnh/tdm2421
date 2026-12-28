@@ -206,18 +206,18 @@ void TDM2421NetDiag::onMqttConnected(uint32_t now_mono_ms,
     }
 }
 
-void TDM2421NetDiag::observeIpWhileConnected(uint32_t now_mono_ms,
+bool TDM2421NetDiag::observeIpWhileConnected(uint32_t now_mono_ms,
                                              const char *current_ip,
                                              int rssi_dbm,
                                              int csq,
                                              const TDM2421DiagGpsPoint &gps)
 {
     if (!ever_connected_ || current_ip == nullptr || current_ip[0] == '\0') {
-        return;
+        return false;
     }
     if (current_ip_[0] == '\0') {
         copySafe(current_ip_, sizeof(current_ip_), current_ip);
-        return;
+        return false;
     }
     if (strcmp(current_ip_, current_ip) != 0) {
         ip_change_count_++;
@@ -236,7 +236,9 @@ void TDM2421NetDiag::observeIpWhileConnected(uint32_t now_mono_ms,
         enqueueEvent(ip_ev);
 
         copySafe(current_ip_, sizeof(current_ip_), current_ip);
+        return true;
     }
+    return false;
 }
 
 bool TDM2421NetDiag::hasReadyToSend(uint32_t now_mono_ms, uint32_t retry_timeout_ms) const

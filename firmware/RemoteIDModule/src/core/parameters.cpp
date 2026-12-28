@@ -2,18 +2,18 @@
 #include <Arduino.h>
 #include "core/parameters.h"
 #include <nvs_flash.h>
-#if defined(BOARD_TDM2421)
+#if defined(TDM_ENABLE_EG800K)
 #include <esp_flash.h>
 #endif
 #include <string.h>
 #include "third_party/romfs.h"
 #include "core/util.h"
 
-#if defined(BOARD_TDM2421)
-// SDK Arduino-ESP32 2.0.3 cho esp32c3 được biên dịch sẵn với CONFIG_ESPTOOLPY_FLASHMODE_QIO=y,
-// nên esp_flash_default_chip->read_mode mặc định là SPI_FLASH_QIO (5) kể cả khi xuất ảnh nhị phân DIO.
-// Trên chip flash của mạch TDM2421 (0x464016), đọc chế độ QIO sẽ trả về dữ liệu lỗi khiến NVS tự xóa
-// trắng sau mỗi lần cấp nguồn lại. Constructor này chạy trước cả initArduino() để ép về SPI_FLASH_DIO.
+#if defined(TDM_ENABLE_EG800K)
+// SDK Arduino-ESP32 2.0.3 cho cả esp32c3 và esp32s3 được biên dịch sẵn với CONFIG_ESPTOOLPY_FLASHMODE_QIO=y,
+// nên esp_flash_default_chip->read_mode mặc định là SPI_FLASH_QIO (5) kể cả khi xuất ảnh nhị phân FlashMode=dio.
+// Khi bootloader khởi động ở DIO mà esp_flash đọc ở QIO, dữ liệu đọc từ NVS sẽ bị lỗi khiến initArduino()
+// tự xóa trắng phân vùng NVS sau mỗi lần reboot. Constructor này chạy trước initArduino() để ép về SPI_FLASH_DIO.
 __attribute__((constructor)) static void tdm2421_fix_flash_read_mode(void)
 {
     if (esp_flash_default_chip != nullptr && esp_flash_default_chip->read_mode > SPI_FLASH_DIO) {

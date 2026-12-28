@@ -79,6 +79,7 @@ void TDM2421NetWorker::markMqttDisconnected(const char *fallback_reason)
     const bool was_connected = mqtt_ok_;
     mqtt_ok_ = false;
     c2_subscribed_ = false;
+    mqtt_liveness_.reset(millis());
     if (was_connected) {
         const Eg800kModemStatus mst = eg800k_modem.getStatus();
         const char *reason = (mst.lastDropReason[0] != '\0')
@@ -109,6 +110,52 @@ void TDM2421NetWorker::syncDropState()
         !eg800k_modem.isSocketOk() ||
         !eg800k_modem.isNetworkOk()) {
         markMqttDisconnected("socket_drop");
+    }
+}
+
+// Cập nhật mốc RX thực tế từ Broker (PUBLISH uplink, PUBACK, PINGRESP) cho bộ kiểm tra liveness 2 chiều.
+void TDM2421NetWorker::syncBrokerLiveness()
+{
+    const uint32_t now = millis();
+    if (eg800k_modem.consumeBrokerRxActivity()) {
+        mqtt_liveness_.onBrokerRx(now);
+    }
+    if (eg800k_modem.takePingresp()) {
+        mqtt_liveness_.onPingResp(now);
+    }
+}
+
+// Kiểm tra đường truyền 2 chiều với Broker:
+//   1) Quá 10s không có gói nào từ Broker (hoặc quá 15s không gửi gói nào) -> gửi PINGREQ (2 byte).
+//   2) Quá 5s sau khi gửi PINGREQ mà không nhận PINGRESP -> chủ động đóng TCP cũ để reconnect ngay.
+void TDM2421NetWorker::checkMqttLiveness()
+{
+    if (!mqtt_ok_) {
+        return;
+    }
+    syncBrokerLiveness();
+    const uint32_t now = millis();
+    if (mqtt_liveness_.isPingTimedOut(now)) {
+        tdmDebugPrintln(1, "[RAW MQTT] PINGRESP timeout; closing stale TCP socket");
+        eg800k_modem.closeTcp();
+        (void)eg800k_modem.consumeSocketDropEvent();
+        eg800k_modem.setDropReason("ping_timeout");
+        eg800k_modem.setError("MQTT PINGRESP timeout");
+        markMqttDisconnected("ping_timeout");
+        return;
+    }
+    if (mqtt_liveness_.shouldSendPing(now)) {
+        uint8_t pingreq[2];
+        const size_t n = MqttPacket::encodePingReq(pingreq, sizeof(pingreq));
+        if (n > 0 && eg800k_modem.rawTcpSend(pingreq, n, 500)) {
+            mqtt_liveness_.onPingSent(millis());
+            syncBrokerLiveness();
+        } else {
+            syncDropState();
+            if (mqtt_ok_) {
+                markMqttDisconnected("ping_send_fail");
+            }
+        }
     }
 }
 
@@ -178,7 +225,8 @@ bool TDM2421NetWorker::rawMqttConnect()
 
     uint8_t packet[272];
     const size_t pkt_len = MqttPacket::encodeConnect(
-        cfg.mqtt_client, cfg.mqtt_user, cfg.mqtt_pass, 60, packet, sizeof(packet));
+        cfg.mqtt_client, cfg.mqtt_user, cfg.mqtt_pass,
+        TDM2421MqttLiveness::KEEPALIVE_SEC, packet, sizeof(packet));
     if (pkt_len == 0 || !eg800k_modem.rawTcpSend(packet, pkt_len, 1500)) {
         return false;
     }
@@ -239,7 +287,7 @@ bool TDM2421NetWorker::rawMqttPublish(const char *topic, const uint8_t *payload,
     if (pos == 0 || !eg800k_modem.rawTcpSend(packet, pos, 500)) {
         return false;
     }
-    mqtt_last_ping_ms_ = millis();
+    mqtt_liveness_.onTx(millis());
     return true;
 }
 
@@ -314,12 +362,13 @@ bool TDM2421NetWorker::flushC2Downlink(const char *topic, uint32_t &pubs, uint32
             eg800k_modem.setError("C2 MQTT publish failed");
             return false;
         }
-        mqtt_last_ping_ms_ = millis();
+        mqtt_liveness_.onTx(millis());
         pubs += chunk_pubs;
         frames += chunk_frames;
         bytes += chunk_bytes;
         // Bơm luồng RX ngay giữa các đợt gửi để kịp thời đón các bản tin C2 Uplink (GCS -> FC) và PUBACK.
         eg800k_modem.pumpRx();
+        syncBrokerLiveness();
         drainPubacks();
         syncDropState();
         if (!mqtt_ok_) {
@@ -365,11 +414,12 @@ bool TDM2421NetWorker::flushDiagEvents(const TDM2421Config &cfg)
         return false;
     }
 
-    mqtt_last_ping_ms_ = millis();
+    mqtt_liveness_.onTx(millis());
     net_diag_.markFrontSent(millis(), used_pid);
     tdmDebugPrintf(1, "[DIAG] sent QoS1 retain topic='%s' pid=%u dup=%u bytes=%u\r\n",
                    topic, (unsigned)used_pid, dup ? 1U : 0U, (unsigned)strlen(payload));
     eg800k_modem.pumpRx();
+    syncBrokerLiveness();
     drainPubacks();
     syncDropState();
     return mqtt_ok_;
@@ -443,7 +493,10 @@ bool TDM2421NetWorker::ensureMQTT()
     }
 
     mqtt_ok_ = true;
-    mqtt_last_ping_ms_ = millis();
+    (void)eg800k_modem.consumeBrokerRxActivity();
+    (void)eg800k_modem.takePingresp();
+    mqtt_liveness_.reset(millis());
+    eg800k_modem.setDropReason("");
     eg800k_modem.setError("");
     tdmDebugPrintln(1, "[RAW MQTT] connected");
 
@@ -690,6 +743,7 @@ void TDM2421NetWorker::task()
 
         // Đọc và phân tách luồng URC/MQTT đến từ broker trước khi thực hiện chu kỳ gửi.
         eg800k_modem.pumpRx();
+        syncBrokerLiveness();
         drainPubacks();
         syncDropState();
         if (!mqtt_ok_) {
@@ -746,6 +800,7 @@ void TDM2421NetWorker::task()
             }
             publishSnapshot();
             eg800k_modem.pumpRx();
+            syncBrokerLiveness();
             drainPubacks();
             syncDropState();
         }
@@ -753,15 +808,11 @@ void TDM2421NetWorker::task()
         (void)last_publish;
 #endif
 
-        // Keepalive MQTT khi không có gói RID hay C2 nào đi qua trong 30 giây.
-        if (mqtt_ok_ && (uint32_t)(now - mqtt_last_ping_ms_) >= 30000U) {
-            uint8_t pingreq[2];
-            const size_t n = MqttPacket::encodePingReq(pingreq, sizeof(pingreq));
-            if (n > 0 && eg800k_modem.rawTcpSend(pingreq, n, 500)) {
-                mqtt_last_ping_ms_ = millis();
-            } else {
-                syncDropState();
-            }
+        // Kiểm tra sống/chết 2 chiều với Broker (PINGREQ khi quá 10s không có RX, timeout 5s chờ PINGRESP).
+        checkMqttLiveness();
+        if (!mqtt_ok_) {
+            delay(5);
+            continue;
         }
 
         // Warm-lock thông minh cho EG800K GNSS (10s khi FC GPS tươi, 1.5s khi fallback).
@@ -776,9 +827,18 @@ void TDM2421NetWorker::task()
             eg800k_modem.refreshSignal();
             if (eg800k_modem.refreshPdpIp()) {
                 const Eg800kModemStatus mst = eg800k_modem.getStatus();
-                net_diag_.observeIpWhileConnected(
+                const bool ip_changed = net_diag_.observeIpWhileConnected(
                     millis(), mst.lteIp, mst.rssiDbm, mst.signalQualityCsq, captureDiagGps());
-                if (mqtt_ok_) {
+                if (ip_changed && mqtt_ok_) {
+                    // Sự kiện IP_CHANGE đã được lưu vào hàng đợi RAM QoS 1; đóng ngay socket TCP cũ
+                    // để mở phiên mới trên IP mới rồi đẩy báo cáo lên Broker qua socket mới.
+                    tdmDebugPrintf(1, "[RAW MQTT] LTE IP changed to %s; closing stale TCP socket\r\n", mst.lteIp);
+                    eg800k_modem.closeTcp();
+                    (void)eg800k_modem.consumeSocketDropEvent();
+                    eg800k_modem.setDropReason("ip_changed");
+                    eg800k_modem.setError("LTE IP changed; reconnecting");
+                    markMqttDisconnected("ip_changed");
+                } else if (mqtt_ok_) {
                     sendIdleHeartbeatIfNeeded(cfg);
                 }
             } else {

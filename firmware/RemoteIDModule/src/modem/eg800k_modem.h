@@ -78,6 +78,8 @@ public:
     bool takeConnack(uint8_t &out_rc) { return rx_demux_.takeConnack(out_rc); }
     bool takeSuback(uint16_t &out_pid, uint8_t &out_rc) { return rx_demux_.takeSuback(out_pid, out_rc); }
     bool takePuback(uint16_t &out_pid) { return rx_demux_.takePuback(out_pid); }
+    bool takePingresp();
+    bool consumeBrokerRxActivity();
 
     bool consumeSocketDropEvent();
     void setDropReason(const char *reason);
@@ -96,9 +98,12 @@ private:
     bool sim_ready_ = false;
     bool registered_ = false;
     bool network_ok_ = false;
+    bool pdp_needs_deact_ = false;
     bool time_ok_ = false;
     bool raw_socket_ok_ = false;
     bool socket_drop_event_ = false;
+    bool pingresp_received_ = false;
+    bool broker_rx_activity_ = false;
 
     int rssi_dbm_ = 0;
     int signal_quality_csq_ = 99;

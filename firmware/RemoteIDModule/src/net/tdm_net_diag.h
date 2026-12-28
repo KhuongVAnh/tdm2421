@@ -76,8 +76,9 @@ public:
                          int csq,
                          const TDM2421DiagGpsPoint &gps);
 
-    // Gọi định kỳ khi đang kết nối để bắt ngay sự kiện đổi IP nóng mà không làm rớt socket.
-    void observeIpWhileConnected(uint32_t now_mono_ms,
+    // Gọi định kỳ khi đang kết nối để phát hiện đổi IP PDP nóng (lưu sự kiện IP_CHANGE vào RAM).
+    // Trả về true nếu IP thực sự đã thay đổi để tầng mạng chủ động đóng socket TCP cũ và kết nối lại.
+    bool observeIpWhileConnected(uint32_t now_mono_ms,
                                  const char *current_ip,
                                  int rssi_dbm,
                                  int csq,
@@ -164,6 +165,68 @@ private:
     size_t head_ = 0;
     size_t tail_ = 0;
     size_t count_ = 0;
+};
+
+/*
+  Bộ theo dõi sống/chết (liveness) 2 chiều cho phiên MQTT trên đường truyền 4G/CGNAT:
+    - Không bị đánh lừa bởi gói PUBLISH QoS 0 chiều đi (AT+QISEND báo SEND OK nhưng Broker không phản hồi).
+    - Chủ động yêu cầu gửi PINGREQ khi quá RX_IDLE_PING_MS (10s) không nhận gói nào từ Broker
+      HOẶC quá TX_IDLE_PING_MS (15s) không gửi gói nào lên Broker (giữ chuẩn Keep Alive 30s).
+    - Nếu đã gửi PINGREQ mà quá PINGRESP_TIMEOUT_MS (5s) không nhận được PINGRESP -> coi là kết nối chết ngầm.
+ */
+class TDM2421MqttLiveness {
+public:
+    static constexpr uint16_t KEEPALIVE_SEC = 30U;
+    static constexpr uint32_t RX_IDLE_PING_MS = 10000U;
+    static constexpr uint32_t TX_IDLE_PING_MS = 15000U;
+    static constexpr uint32_t PINGRESP_TIMEOUT_MS = 5000U;
+
+    void reset(uint32_t now_ms)
+    {
+        last_tx_ms_ = now_ms;
+        last_rx_ms_ = now_ms;
+        ping_pending_ = false;
+        ping_sent_ms_ = 0U;
+    }
+
+    void onTx(uint32_t now_ms) { last_tx_ms_ = now_ms; }
+    void onBrokerRx(uint32_t now_ms) { last_rx_ms_ = now_ms; }
+
+    void onPingSent(uint32_t now_ms)
+    {
+        last_tx_ms_ = now_ms;
+        ping_pending_ = true;
+        ping_sent_ms_ = now_ms;
+    }
+
+    void onPingResp(uint32_t now_ms)
+    {
+        last_rx_ms_ = now_ms;
+        ping_pending_ = false;
+    }
+
+    bool isPingPending() const { return ping_pending_; }
+
+    bool shouldSendPing(uint32_t now_ms) const
+    {
+        if (ping_pending_) {
+            return false;
+        }
+        const bool rx_idle = (uint32_t)(now_ms - last_rx_ms_) >= RX_IDLE_PING_MS;
+        const bool tx_idle = (uint32_t)(now_ms - last_tx_ms_) >= TX_IDLE_PING_MS;
+        return rx_idle || tx_idle;
+    }
+
+    bool isPingTimedOut(uint32_t now_ms) const
+    {
+        return ping_pending_ && ((uint32_t)(now_ms - ping_sent_ms_) >= PINGRESP_TIMEOUT_MS);
+    }
+
+private:
+    uint32_t last_tx_ms_ = 0U;
+    uint32_t last_rx_ms_ = 0U;
+    bool ping_pending_ = false;
+    uint32_t ping_sent_ms_ = 0U;
 };
 
 #endif // !ARDUINO || TDM_ENABLE_EG800K

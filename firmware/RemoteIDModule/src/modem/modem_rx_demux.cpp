@@ -18,7 +18,9 @@ void TDM2421ModemRxDemux::resetAll()
     mq_tail_ = 0;
     mq_used_ = 0;
     socket_closed_ = false;
+    pdp_deactivated_ = false;
     protocol_error_ = false;
+    rx_activity_ = false;
     connack_seen_ = false;
     connack_rc_ = 0;
     suback_seen_ = false;
@@ -44,6 +46,7 @@ void TDM2421ModemRxDemux::resetMqttStream()
     suback_seen_ = false;
     puback_seen_ = false;
     pingresp_seen_ = false;
+    rx_activity_ = false;
 }
 
 void TDM2421ModemRxDemux::clearATText()
@@ -67,10 +70,24 @@ bool TDM2421ModemRxDemux::consumeSocketClosed()
     return v;
 }
 
+bool TDM2421ModemRxDemux::consumePdpDeactivated()
+{
+    const bool v = pdp_deactivated_;
+    pdp_deactivated_ = false;
+    return v;
+}
+
 bool TDM2421ModemRxDemux::consumeProtocolError()
 {
     const bool v = protocol_error_;
     protocol_error_ = false;
+    return v;
+}
+
+bool TDM2421ModemRxDemux::consumeRxActivity()
+{
+    const bool v = rx_activity_;
+    rx_activity_ = false;
     return v;
 }
 
@@ -191,6 +208,8 @@ void TDM2421ModemRxDemux::handleCompletedLine(uint32_t now_ms)
                 protocol_error_ = true;
             }
         }
+    } else if (strstr(line_buf_, "+QIURC: \"pdpdeact\",1") != nullptr) {
+        pdp_deactivated_ = true;
     } else if (strstr(line_buf_, "+QIURC: \"closed\",0") != nullptr ||
                strstr(line_buf_, "NO CARRIER") != nullptr) {
         socket_closed_ = true;
@@ -304,6 +323,7 @@ void TDM2421ModemRxDemux::processMqttPackets(PublishCallback on_publish, void *c
             if (rem_len >= 2U) {
                 connack_seen_ = true;
                 connack_rc_ = body[1];
+                rx_activity_ = true;
             }
             break;
         case 3: { // PUBLISH
@@ -324,6 +344,7 @@ void TDM2421ModemRxDemux::processMqttPackets(PublishCallback on_publish, void *c
                 }
                 pos += 2U; // Bỏ qua packet identifier
             }
+            rx_activity_ = true;
             if (on_publish != nullptr) {
                 on_publish(topic, topic_len, body + pos, rem_len - pos, ctx);
             }
@@ -333,6 +354,7 @@ void TDM2421ModemRxDemux::processMqttPackets(PublishCallback on_publish, void *c
             if (rem_len >= 2U) {
                 puback_seen_ = true;
                 puback_pid_ = ((uint16_t)body[0] << 8) | body[1];
+                rx_activity_ = true;
             }
             break;
         case 9: // SUBACK
@@ -340,10 +362,12 @@ void TDM2421ModemRxDemux::processMqttPackets(PublishCallback on_publish, void *c
                 suback_seen_ = true;
                 suback_pid_ = ((uint16_t)body[0] << 8) | body[1];
                 suback_rc_ = body[2];
+                rx_activity_ = true;
             }
             break;
         case 13: // PINGRESP
             pingresp_seen_ = true;
+            rx_activity_ = true;
             break;
         default:
             break;

@@ -84,7 +84,11 @@ bool parseQiactIp(const char *response, char *out_ip, size_t out_cap)
         if (sscanf(line, "+QIACT: %d,%d,%d", &cid, &state, &ctype) >= 2 && cid == 1 && state == 1) {
             const char *q1 = strchr(line, '"');
             const char *q2 = (q1 != nullptr) ? strchr(q1 + 1, '"') : nullptr;
-            if (q1 != nullptr && q2 != nullptr && q2 > q1 + 1) {
+            if (q1 != nullptr && q2 != nullptr) {
+                if (q2 <= q1 + 1) {
+                    out_ip[0] = '\0';
+                    return false;
+                }
                 size_t ip_len = (size_t)(q2 - (q1 + 1));
                 if (ip_len >= out_cap) {
                     ip_len = out_cap - 1U;
@@ -171,6 +175,20 @@ bool Eg800kModem::consumeSocketDropEvent()
     return v;
 }
 
+bool Eg800kModem::takePingresp()
+{
+    const bool v = pingresp_received_;
+    pingresp_received_ = false;
+    return v;
+}
+
+bool Eg800kModem::consumeBrokerRxActivity()
+{
+    const bool v = broker_rx_activity_;
+    broker_rx_activity_ = false;
+    return v;
+}
+
 // Duy nhất hàm này được phép đọc byte từ Serial0: tự động tách riêng các bản tin URC nhị phân
 // "+QIURC: \"recv\",0,<len>" đẩy vào vòng đệm MQTT (để không bao giờ rớt lệnh điều khiển C2 ngay cả khi
 // đang chạy dở lệnh AT+CSQ hay AT+QGPSLOC), đồng thời giữ lại phần text AT thuần cho sendAT()/waitFor().
@@ -183,11 +201,22 @@ void Eg800kModem::pumpRx()
     }
     rx_demux_.checkTimeout(now_ms, 1000);
 
+    if (rx_demux_.consumePdpDeactivated()) {
+        network_ok_ = false;
+        raw_socket_ok_ = false;
+        pdp_needs_deact_ = true;
+        socket_drop_event_ = true;
+        setDropReason("pdp_deact");
+        setError("LTE PDP context deactivated");
+        tdmDebugPrintln(1, "[RAW MQTT] LTE PDP deactivated (+QIURC pdpdeact)");
+    }
     if (rx_demux_.consumeSocketClosed()) {
         raw_socket_ok_ = false;
         socket_drop_event_ = true;
-        setDropReason("socket_closed");
-        setError("Raw MQTT TCP socket closed");
+        if (network_ok_) {
+            setDropReason("socket_closed");
+            setError("Raw MQTT TCP socket closed");
+        }
         tdmDebugPrintln(1, "[RAW MQTT] socket closed");
     }
     if (rx_demux_.consumeProtocolError()) {
@@ -199,7 +228,12 @@ void Eg800kModem::pumpRx()
     }
 
     rx_demux_.processMqttPackets(on_publish_, publish_ctx_);
+    if (rx_demux_.consumeRxActivity()) {
+        broker_rx_activity_ = true;
+    }
     if (rx_demux_.takePingresp()) {
+        pingresp_received_ = true;
+        broker_rx_activity_ = true;
         tdmDebugPrintln(2, "[RAW MQTT] PINGRESP");
     }
 }
@@ -281,11 +315,9 @@ bool Eg800kModem::refreshPdpIp()
         updateCachedIp(parsed_ip);
         return true;
     }
-    if (r.indexOf("+QIACT: 1") >= 0) {
-        return true;
-    }
     network_ok_ = false;
     raw_socket_ok_ = false;
+    pdp_needs_deact_ = true;
     socket_drop_event_ = true;
     setDropReason("pdp_lost");
     return false;
@@ -320,12 +352,19 @@ bool Eg800kModem::ensureNetwork(const char *apn)
         return false;
     }
 
+    // Dọn sạch PDP context cũ sau sự cố +QIURC: "pdpdeact" hoặc mất PDP theo khuyến cáo của Quectel.
+    if (pdp_needs_deact_) {
+        sendAT("AT+QICLOSE=0", 800);
+        sendAT("AT+QIDEACT=1", 5000);
+        pdp_needs_deact_ = false;
+    }
+
     sendAT("AT+QICSGP=1,1,\"" + String(apn ? apn : "") + "\",\"\",\"\",1", 1500);
     sendAT("AT+QIACT=1", 10000);
     r = sendAT("AT+QIACT?", 1500);
     char parsed_ip[32] {};
-    if (!Eg800kIpParser::parseQiactIp(r.c_str(), parsed_ip, sizeof(parsed_ip)) &&
-        r.indexOf("+QIACT: 1") < 0) {
+    if (!Eg800kIpParser::parseQiactIp(r.c_str(), parsed_ip, sizeof(parsed_ip))) {
+        pdp_needs_deact_ = true;
         setError("PDP activation failed");
         return false;
     }
@@ -390,6 +429,8 @@ bool Eg800kModem::rawTcpOpen(const char *host, uint16_t port)
     rx_demux_.resetMqttStream();
     rx_demux_.clearATText();
     socket_drop_event_ = false;
+    pingresp_received_ = false;
+    broker_rx_activity_ = false;
 
     const String cmd = "AT+QIOPEN=1,0,\"TCP\",\"" + String(host ? host : "") +
                        "\"," + String(port) + ",0,1";
@@ -460,6 +501,7 @@ void Eg800kModem::disconnectForReconfigure()
     raw_socket_ok_ = false;
     sendAT("AT+QIDEACT=1", 5000);
     network_ok_ = false;
+    pdp_needs_deact_ = false;
     time_ok_ = false;
     registered_ = false;
     socket_drop_event_ = true;

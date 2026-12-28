@@ -158,10 +158,28 @@ static void testMqttPacketAndModemRxDemux()
 
     std::vector<CapturedPublish> rx_pubs;
     demux.processMqttPackets(onTestPublish, &rx_pubs);
+    assert(demux.consumeRxActivity());
+    assert(!demux.consumeRxActivity());
     assert(rx_pubs.size() == 1);
     assert(rx_pubs[0].topic == "p3000m/c2/VT5/rx");
     assert(rx_pubs[0].payload.size() == sizeof(f1));
     assert(memcmp(rx_pubs[0].payload.data(), f1, sizeof(f1)) == 0);
+
+    // Kiểm tra nhận PINGRESP và URC +QIURC: "pdpdeact",1 từ EG800K.
+    const char *ping_urc = "+QIURC: \"recv\",0,2\r\n";
+    const uint8_t pingresp_bytes[2] = {0xD0, 0x00};
+    demux.feedBytes(reinterpret_cast<const uint8_t *>(ping_urc), strlen(ping_urc), 60);
+    demux.feedBytes(pingresp_bytes, sizeof(pingresp_bytes), 61);
+    demux.processMqttPackets(onTestPublish, &rx_pubs);
+    assert(demux.takePingresp());
+    assert(!demux.takePingresp());
+    assert(demux.consumeRxActivity());
+
+    const char *pdp_deact = "\r\n+QIURC: \"pdpdeact\",1\r\n";
+    demux.feedBytes(reinterpret_cast<const uint8_t *>(pdp_deact), strlen(pdp_deact), 70);
+    assert(demux.consumePdpDeactivated());
+    assert(!demux.consumePdpDeactivated());
+    assert(!demux.consumeSocketClosed());
 }
 
 // Kiểm thử 3: Bộ giải mã chuỗi GNSS/QLTS của EG800K và cơ chế tự động chuyển nguồn dự phòng trong TDM2421GnssStore.
@@ -267,6 +285,7 @@ static void testNetDiagAndQos1Puback()
     assert(Eg800kIpParser::parseQiactIp("\r\n+QIACT: 1,1,1,\"10.24.108.93\"\r\n\r\nOK\r\n", ip, sizeof(ip)));
     assert(strcmp(ip, "10.24.108.93") == 0);
     assert(!Eg800kIpParser::parseQiactIp("\r\n+QIACT: 1,0,1,\"0.0.0.0\"\r\nOK\r\n", ip, sizeof(ip)));
+    assert(!Eg800kIpParser::parseQiactIp("\r\n+QIACT: 1,1,1,\"\"\r\nOK\r\n", ip, sizeof(ip)));
     assert(!Eg800kIpParser::parseQiactIp("\r\nOK\r\n", ip, sizeof(ip)));
 
     // 5c. Vòng đời TDM2421NetDiag: BOOT -> Mất sóng kéo theo Đổi IP (tách 2 sự kiện độc lập) -> Đổi IP nóng -> HB
@@ -353,19 +372,39 @@ static void testNetDiagAndQos1Puback()
     assert(diag.onPuback(202));
     assert(diag.pendingCount() == 0);
 
-    // Đổi IP nóng khi đang bay bình thường (không đứt MQTT)
-    diag.observeIpWhileConnected(40000, "10.91.2.14", -75, 19, gps_b);
+    // Đổi IP nóng khi đang bay bình thường -> phải trả true để tầng mạng đóng TCP cũ và nối lại trên IP mới
+    assert(!diag.observeIpWhileConnected(40000, "10.91.2.14", -75, 19, gps_b));
     assert(diag.pendingCount() == 0); // Cùng IP -> không sinh sự kiện
-    diag.observeIpWhileConnected(40010, "10.99.0.5", -73, 20, gps_b);
+    assert(diag.observeIpWhileConnected(40010, "10.99.0.5", -73, 20, gps_b));
     assert(diag.pendingCount() == 1);
     assert(diag.ipChangeCount() == 2);
+
+    // Sau khi đóng TCP cũ và mở lại trên IP mới, hàng đợi không sinh trùng IP_CHANGE mà bổ sung đúng 1 sự kiện OUTAGE
+    diag.onMqttDisconnected(40015, "ip_changed", -73, gps_b);
+    diag.onMqttConnected(41215, "10.99.0.5", -72, 20, gps_b);
+    assert(diag.ipChangeCount() == 2);
+    assert(diag.outageCount() == 2);
+    assert(diag.pendingCount() == 2);
+
     assert(diag.prepareFrontPublish(
         "p3000m/c2/1866ASDD0000VT5/tx", "1866ASDD0000VT5", "TDM2421",
-        40010, 1796083240010ULL, 203, topic, sizeof(topic), payload, sizeof(payload), used_pid, dup));
+        41215, 1796083241215ULL, 203, topic, sizeof(topic), payload, sizeof(payload), used_pid, dup));
     assert(strcmp(topic, "p3000m/c2/1866ASDD0000VT5/event/ip") == 0);
     assert(strstr(payload, "\"cause\":\"live_change\"") != nullptr);
     assert(strstr(payload, "\"old_ip\":\"10.91.2.14\"") != nullptr);
     assert(strstr(payload, "\"new_ip\":\"10.99.0.5\"") != nullptr);
+    diag.markFrontSent(41215, 203);
+    assert(diag.onPuback(203));
+
+    assert(diag.prepareFrontPublish(
+        "p3000m/c2/1866ASDD0000VT5/tx", "1866ASDD0000VT5", "TDM2421",
+        41220, 1796083241220ULL, 204, topic, sizeof(topic), payload, sizeof(payload), used_pid, dup));
+    assert(strcmp(topic, "p3000m/c2/1866ASDD0000VT5/event/outage") == 0);
+    assert(strstr(payload, "\"drop_reason\":\"ip_changed\"") != nullptr);
+    assert(strstr(payload, "\"duration_ms\":1200") != nullptr);
+    diag.markFrontSent(41220, 204);
+    assert(diag.onPuback(204));
+    assert(diag.pendingCount() == 0);
 
     // Gói Heartbeat nhẹ khi không cắm FC
     assert(diag.buildHeartbeat(
@@ -376,6 +415,54 @@ static void testNetDiagAndQos1Puback()
     assert(strstr(payload, "\"type\":\"HB\"") != nullptr);
 }
 
+// Kiểm thử 6: Bộ giám sát liveness 2 chiều MQTT (PINGREQ / PINGRESP timeout & tràn uint32_t).
+static void testMqttLiveness()
+{
+    TDM2421MqttLiveness lv;
+    lv.reset(1000U);
+
+    // Đang bay gửi PUBLISH QoS 0 liên tục (100ms/lần) nhưng không có RX từ Broker:
+    // TX không được phép ngăn cản việc gửi PINGREQ sau 10s.
+    for (uint32_t t = 1100U; t < 11000U; t += 100U) {
+        lv.onTx(t);
+        assert(!lv.shouldSendPing(t));
+    }
+    assert(lv.shouldSendPing(11000U));
+
+    // Đã gửi PINGREQ và nhận được PINGRESP trong hạn 5s -> không timeout.
+    lv.onPingSent(11000U);
+    assert(lv.isPingPending());
+    assert(!lv.shouldSendPing(12000U));
+    assert(!lv.isPingTimedOut(15999U));
+    lv.onPingResp(11250U);
+    assert(!lv.isPingPending());
+    assert(!lv.isPingTimedOut(20000U));
+
+    // Mất đường truyền ngầm: gửi PINGREQ nhưng Broker im lặng quá 5s -> phải báo timeout.
+    assert(lv.shouldSendPing(21250U));
+    lv.onPingSent(21250U);
+    assert(!lv.isPingTimedOut(26249U));
+    assert(lv.isPingTimedOut(26250U));
+
+    // Trường hợp chỉ có RX từ Broker nhưng ESP32 không gửi gì -> sau 15s phải gửi PINGREQ để giữ Keep Alive 30s.
+    lv.reset(50000U);
+    for (uint32_t t = 51000U; t < 65000U; t += 1000U) {
+        lv.onBrokerRx(t);
+        assert(!lv.shouldSendPing(t));
+    }
+    lv.onBrokerRx(64900U);
+    assert(lv.shouldSendPing(65000U));
+
+    // An toàn tràn bộ đếm millis() 32-bit (từ gần 0xFFFFFFFF quay về 0).
+    const uint32_t near_wrap = 0xFFFFF000U;
+    lv.reset(near_wrap);
+    assert(!lv.shouldSendPing(near_wrap + 9999U));
+    assert(lv.shouldSendPing(near_wrap + 10000U));
+    lv.onPingSent(near_wrap + 10000U);
+    assert(!lv.isPingTimedOut(near_wrap + 14999U));
+    assert(lv.isPingTimedOut(near_wrap + 15000U));
+}
+
 int main()
 {
     testMavlinkFramerAndC2Bridge();
@@ -383,6 +470,7 @@ int main()
     testGnssParsersAndStore();
     testRidJsonBuilder();
     testNetDiagAndQos1Puback();
+    testMqttLiveness();
     printf("ALL FIRMWARE CORE UNIT TESTS PASSED\n");
     return 0;
 }
